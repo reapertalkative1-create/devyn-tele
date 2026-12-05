@@ -6,12 +6,20 @@ import { addTeardown } from "../store.js";
 export async function renderAccounts(root) {
   const listBox = h("div", { class: "space-y-2" }, skeleton(3));
   const workerBox = h("div", { class: "text-[12px] text-mist-400" }, "Đang kiểm tra…");
+  let accountsCache = [];
 
   const addBtn = h(
     "button",
     { class: "btn-primary", onclick: () => openLoginDialog(refresh) },
     h("span", { html: icon("plus", "size-4") }),
     "Thêm tài khoản",
+  );
+
+  const proxyBtn = h(
+    "button",
+    { class: "btn-ghost", onclick: () => openProxyDialog({ accounts: accountsCache, onDone: refresh }) },
+    h("span", { html: icon("shield", "size-4") }),
+    "Kiểm tra proxy",
   );
 
   root.append(
@@ -27,7 +35,13 @@ export async function renderAccounts(root) {
           h("h2", { class: "text-[15px] font-semibold tracking-tight text-mist-100" }, "Tài khoản Telegram"),
           h("p", { class: "mt-0.5 text-[12px] text-mist-400" }, "Mỗi tài khoản lưu một phiên đăng nhập riêng trên máy."),
         ),
-        h("div", { class: "flex gap-2" }, h("button", { class: "btn-ghost", onclick: () => load() }, h("span", { html: icon("refresh", "size-4") }), "Làm mới"), addBtn),
+        h(
+          "div",
+          { class: "flex flex-wrap gap-2" },
+          h("button", { class: "btn-ghost", onclick: () => load() }, h("span", { html: icon("refresh", "size-4") }), "Làm mới"),
+          proxyBtn,
+          addBtn,
+        ),
       ),
       card({ title: "Worker", subtitle: "Trạng thái tích hợp Telegram", body: workerBox }),
       card({ title: "Danh sách tài khoản", body: listBox }),
@@ -38,7 +52,8 @@ export async function renderAccounts(root) {
     try {
       const [accounts, worker] = await Promise.all([api.accounts(), api.workerStatus().catch(() => null)]);
       paintWorker(worker?.worker);
-      paintAccounts(accounts.accounts || []);
+      accountsCache = accounts.accounts || [];
+      paintAccounts(accountsCache);
     } catch (error) {
       toast(error.message, "error");
     }
@@ -95,16 +110,30 @@ export async function renderAccounts(root) {
                 .filter(Boolean)
                 .join(" · "),
             ),
+            proxyRow(account),
           ),
           statusBadge(account.status),
           h(
-            "button",
-            {
-              class: "btn-danger !px-1.5",
-              title: "Xóa tài khoản",
-              onclick: () => remove(account),
-            },
-            h("span", { html: icon("trash", "size-4") }),
+            "div",
+            { class: "flex items-center gap-1" },
+            h(
+              "button",
+              {
+                class: "btn-ghost !px-1.5",
+                title: "Kiểm tra proxy",
+                onclick: (event) => quickCheckProxy(account, event.currentTarget),
+              },
+              h("span", { html: icon("shield", "size-4") }),
+            ),
+            h(
+              "button",
+              {
+                class: "btn-danger !px-1.5",
+                title: "Xóa tài khoản",
+                onclick: () => remove(account),
+              },
+              h("span", { html: icon("trash", "size-4") }),
+            ),
           ),
         ),
       ),
@@ -122,12 +151,184 @@ export async function renderAccounts(root) {
     }
   };
 
+  const quickCheckProxy = async (account, button) => {
+    if (!account.proxy) {
+      openProxyDialog({ accounts: accountsCache, account, onDone: refresh });
+      return;
+    }
+    button.disabled = true;
+    button.replaceChildren(spinner("size-4"));
+    try {
+      const { result } = await api.checkProxy({ accountId: account.id });
+      if (result.ok) {
+        toast(`Proxy hoạt động (${result.latencyMs}ms)`, "success");
+      } else {
+        toast(result.message, "error");
+      }
+      await load();
+    } catch (error) {
+      toast(error.message, "error");
+      button.disabled = false;
+      button.replaceChildren(h("span", { html: icon("shield", "size-4") }));
+    }
+  };
+
   const refresh = () => load();
 
   await load();
   const timer = setInterval(load, 20000);
   addTeardown(() => clearInterval(timer));
   return () => clearInterval(timer);
+}
+
+/** Inline proxy status line under an account's metadata. */
+function proxyRow(account) {
+  const parts = [];
+  if (account.proxy) {
+    const tone =
+      account.proxyStatus === "online"
+        ? "text-accent-300"
+        : account.proxyStatus === "offline"
+          ? "text-danger-400"
+          : "text-ink-500";
+    parts.push(h("span", { class: `font-mono ${tone}` }, accounts_displayProxy(account.proxy)));
+    if (account.proxyStatus === "online") parts.push("proxy OK");
+    else if (account.proxyStatus === "offline") parts.push("proxy lỗi");
+  } else {
+    parts.push(h("span", { class: "text-ink-500" }, "Chưa cấu hình proxy"));
+  }
+  return h(
+    "p",
+    { class: "mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-ink-500" },
+    h("span", { html: icon("shield", "size-3") }),
+    ...parts,
+  );
+}
+
+/** Trim credentials so a stored proxy is readable in the list. */
+function accounts_displayProxy(proxy) {
+  try {
+    const url = new URL(proxy.includes("://") ? proxy : `socks5://${proxy}`);
+    const auth = url.username ? `${url.username}@` : "";
+    const port = url.port ? `:${url.port}` : "";
+    return `${url.protocol}//${auth}${url.hostname}${port}`;
+  } catch {
+    return proxy;
+  }
+}
+
+/**
+ * Proxy check dialog. Works standalone (test any address) or scoped to an
+ * account, in which case a successful check is saved to that account.
+ */
+function openProxyDialog({ accounts = [], account = null, onDone } = {}) {
+  const proxyInput = h("input", {
+    class: "input-mono",
+    placeholder: "socks5://user:pass@127.0.0.1:1080",
+    value: account?.proxy || "",
+    autocomplete: "off",
+    spellcheck: "false",
+  });
+
+  let selectedAccountId = account?.id || 0;
+  const accountSelect = h(
+    "select",
+    { class: "input" },
+    h("option", { value: "0" }, "— Chỉ kiểm tra, không lưu —"),
+    ...accounts.map((item) => h("option", { value: String(item.id) }, `${item.name || item.phone}${item.proxy ? " (có proxy)" : ""}`)),
+  );
+  if (selectedAccountId) accountSelect.value = String(selectedAccountId);
+  accountSelect.addEventListener("change", () => {
+    selectedAccountId = Number(accountSelect.value) || 0;
+    const picked = accounts.find((item) => item.id === selectedAccountId);
+    if (picked?.proxy) proxyInput.value = picked.proxy;
+  });
+
+  const resultBox = h("div", { class: "hidden" });
+  const errorBox = h("p", { class: "hidden text-[11px] text-danger-400" });
+
+  const body = h(
+    "div",
+    { class: "space-y-3" },
+    h(
+      "p",
+      { class: "text-[12px] text-mist-400" },
+      "Proxy được kiểm tra bằng kết nối thật tới api.telegram.org:443 qua SOCKS5 hoặc HTTP CONNECT.",
+    ),
+    accounts.length
+      ? field({ label: "Lưu vào tài khoản", control: accountSelect, hint: "Bỏ trống để chỉ kiểm tra mà không lưu." })
+      : null,
+    field({
+      label: "Địa chỉ proxy",
+      control: proxyInput,
+      hint: "socks5://host:port hoặc http://user:pass@host:port. Mặc định là SOCKS5 khi không có scheme.",
+    }),
+    errorBox,
+    resultBox,
+  );
+
+  const submit = h("button", { class: "btn-primary" }, h("span", { html: icon("shield", "size-4") }), "Kiểm tra");
+
+  const dialog = modal({
+    title: account ? `Kiểm tra proxy · ${account.name || account.phone}` : "Kiểm tra proxy",
+    body,
+    footer: [h("button", { class: "btn-ghost", onclick: () => dialog.close() }, "Đóng"), submit],
+  });
+
+  proxyInput.focus();
+
+  submit.addEventListener("click", async () => {
+    errorBox.classList.add("hidden");
+    resultBox.classList.add("hidden");
+    const proxy = proxyInput.value.trim();
+    if (!proxy) {
+      errorBox.textContent = "Chưa nhập địa chỉ proxy";
+      errorBox.classList.remove("hidden");
+      return;
+    }
+    submit.disabled = true;
+    submit.replaceChildren(spinner("size-4"), "Đang kiểm tra…");
+    try {
+      const { result } = await api.checkProxy({ accountId: selectedAccountId || 0, proxy });
+      paintProxyResult(resultBox, result);
+      resultBox.classList.remove("hidden");
+      if (result.ok) {
+        toast(`Proxy hoạt động (${result.latencyMs}ms)`, "success");
+        if (selectedAccountId) onDone?.();
+      } else {
+        toast(result.message, "error");
+      }
+    } catch (error) {
+      errorBox.textContent = error.message;
+      errorBox.classList.remove("hidden");
+    } finally {
+      submit.disabled = false;
+      submit.replaceChildren(h("span", { html: icon("shield", "size-4") }), "Kiểm tra");
+    }
+  });
+}
+
+function paintProxyResult(box, result) {
+  const tone = result.ok
+    ? "border-accent-600/40 bg-accent-500/10"
+    : "border-danger-500/40 bg-danger-500/10";
+  const text = result.ok ? "text-accent-300" : "text-danger-400";
+  box.replaceChildren(
+    h(
+      "div",
+      { class: `rounded-lg border ${tone} p-3` },
+      h(
+        "div",
+        { class: "flex flex-wrap items-center gap-2" },
+        h("span", { class: `chip ${result.ok ? "border-accent-600/50 bg-accent-500/10 text-accent-300" : "border-danger-500/40 bg-danger-500/10 text-danger-400"}` }, result.ok ? "Hoạt động" : "Không hoạt động"),
+        h("span", { class: "text-[11px] text-mist-300" }, result.kind === "socks5" ? "SOCKS5" : "HTTP CONNECT"),
+        h("span", { class: "font-mono text-[11px] text-ink-500" }, `${result.host}:${result.port}`),
+        result.ok ? h("span", { class: "font-mono text-[11px] text-ink-500" }, `${result.latencyMs}ms`) : null,
+      ),
+      h("p", { class: `mt-2 text-[11px] ${text}` }, result.message),
+      h("p", { class: "mt-1 font-mono text-[10px] text-ink-500" }, `đích: ${result.target}`),
+    ),
+  );
 }
 
 function openLoginDialog(onDone) {

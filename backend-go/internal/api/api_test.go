@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -300,6 +302,137 @@ func TestLoginEventsRecorded(t *testing.T) {
 	if !found {
 		t.Fatalf("no auth log: %v", logs)
 	}
+}
+
+func TestCheckProxyValidation(t *testing.T) {
+	srv, _ := newServer(t, "http://127.0.0.1:1")
+	client := login(t, srv.URL)
+
+	cases := []struct {
+		name    string
+		payload map[string]any
+		want    int
+	}{
+		{"no proxy", map[string]any{}, http.StatusBadRequest},
+		{"bad scheme", map[string]any{"proxy": "ftp://x:21"}, http.StatusBadRequest},
+		{"bad host", map[string]any{"proxy": "socks5://:1080"}, http.StatusBadRequest},
+		{"unknown account", map[string]any{"accountId": 9999}, http.StatusNotFound},
+	}
+	for _, tc := range cases {
+		if status, body := doJSON(t, client, http.MethodPost, srv.URL+"/api/accounts/proxy/check", tc.payload); status != tc.want {
+			t.Fatalf("%s: status = %d (want %d) body=%v", tc.name, status, tc.want, body)
+		}
+	}
+}
+
+func TestCheckProxyUnreachableReportsResult(t *testing.T) {
+	srv, _ := newServer(t, "http://127.0.0.1:1")
+	client := login(t, srv.URL)
+
+	// Reserve a port, then close it so nothing is listening.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadAddr := listener.Addr().String()
+	listener.Close()
+
+	status, body := doJSON(t, client, http.MethodPost, srv.URL+"/api/accounts/proxy/check",
+		map[string]any{"proxy": "socks5://" + deadAddr})
+	if status != http.StatusOK {
+		t.Fatalf("status = %d body=%v", status, body)
+	}
+	result := body["result"].(map[string]any)
+	if result["ok"].(bool) {
+		t.Fatalf("result should be ok=false: %v", result)
+	}
+	if msg, _ := result["message"].(string); !strings.Contains(msg, "Không kết nối được proxy") {
+		t.Fatalf("message = %q", msg)
+	}
+}
+
+func TestCheckProxySuccessIsPersistedOnAccount(t *testing.T) {
+	srv, db := newServer(t, "http://127.0.0.1:1")
+	client := login(t, srv.URL)
+
+	account, err := db.CreateAccount(context.Background(), store.Account{
+		Name: "Proxy user", Phone: "+84900000001", Status: "pending",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go serveSOCKSOk(conn)
+		}
+	}()
+
+	proxyURL := "socks5://" + listener.Addr().String()
+	status, body := doJSON(t, client, http.MethodPost, srv.URL+"/api/accounts/proxy/check",
+		map[string]any{"accountId": account.ID, "proxy": proxyURL})
+	if status != http.StatusOK {
+		t.Fatalf("status = %d body=%v", status, body)
+	}
+	result := body["result"].(map[string]any)
+	if !result["ok"].(bool) {
+		t.Fatalf("result not ok: %v", result)
+	}
+
+	stored, err := db.GetAccount(context.Background(), account.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Proxy != proxyURL || stored.ProxyStatus != "online" || stored.ProxyCheckedAt == 0 {
+		t.Fatalf("stored proxy state = %+v", stored)
+	}
+
+	// The stored proxy can be re-checked without resending it.
+	status, body = doJSON(t, client, http.MethodPost, srv.URL+"/api/accounts/proxy/check",
+		map[string]any{"accountId": account.ID})
+	if status != http.StatusOK {
+		t.Fatalf("recheck status = %d body=%v", status, body)
+	}
+}
+
+// serveSOCKSOk answers a SOCKS5 handshake and CONNECT with success.
+func serveSOCKSOk(conn net.Conn) {
+	defer conn.Close()
+	header := make([]byte, 2)
+	if _, err := io.ReadFull(conn, header); err != nil {
+		return
+	}
+	if _, err := io.ReadFull(conn, make([]byte, int(header[1]))); err != nil {
+		return
+	}
+	if _, err := conn.Write([]byte{0x05, 0x00}); err != nil {
+		return
+	}
+	request := make([]byte, 4)
+	if _, err := io.ReadFull(conn, request); err != nil {
+		return
+	}
+	switch request[3] {
+	case 0x01:
+		io.ReadFull(conn, make([]byte, 6))
+	case 0x03:
+		length := make([]byte, 1)
+		io.ReadFull(conn, length)
+		io.ReadFull(conn, make([]byte, int(length[0])+2))
+	case 0x04:
+		io.ReadFull(conn, make([]byte, 18))
+	}
+	conn.Write([]byte{0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0x1F, 0x90})
+	time.Sleep(30 * time.Millisecond)
 }
 
 func TestStaticSPAFallback(t *testing.T) {

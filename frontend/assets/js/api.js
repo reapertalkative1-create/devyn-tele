@@ -68,6 +68,7 @@ export const api = {
     request("POST", "/api/accounts/login/code", { accountId, sessionId, code }),
   loginPassword: (accountId, sessionId, password) =>
     request("POST", "/api/accounts/login/password", { accountId, sessionId, password }),
+  checkProxy: (payload) => request("POST", "/api/accounts/proxy/check", payload),
 
   channels: () => request("GET", "/api/channels"),
   addChannel: (payload) => request("POST", "/api/channels", payload),

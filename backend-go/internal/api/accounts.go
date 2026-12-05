@@ -4,7 +4,9 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
+	"devyn/backend/internal/proxycheck"
 	"devyn/backend/internal/store"
 	"devyn/backend/internal/tgworker"
 )
@@ -139,6 +141,77 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, accountID i
 		"accountId": accountID, "stage": state.Stage, "username": state.Username,
 	})
 	writeJSON(w, http.StatusOK, state)
+}
+
+// handleCheckAccountProxy verifies that a proxy can reach Telegram.
+//
+// The request may carry either an accountId (use the stored proxy), a raw
+// proxy URL, or both — a raw proxy is checked first and then saved when an
+// account is referenced. The check performs a real SOCKS5/HTTP CONNECT to
+// api.telegram.org:443, so it reflects whether forwarding would work.
+func (s *Server) handleCheckAccountProxy(w http.ResponseWriter, r *http.Request, _ string) {
+	var payload struct {
+		AccountID int64  `json:"accountId"`
+		Proxy     string `json:"proxy"`
+		Target    string `json:"target"`
+	}
+	if err := decodeJSON(r, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "Dữ liệu không hợp lệ")
+		return
+	}
+
+	raw := strings.TrimSpace(payload.Proxy)
+	var account store.Account
+	if payload.AccountID > 0 {
+		found, err := s.db.GetAccount(r.Context(), payload.AccountID)
+		if err != nil {
+			if err == store.ErrNotFound {
+				writeError(w, http.StatusNotFound, "not_found", "Không tìm thấy tài khoản")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "account_failed", err.Error())
+			return
+		}
+		account = found
+		if raw == "" {
+			raw = found.Proxy
+		}
+	}
+	if raw == "" {
+		writeError(w, http.StatusBadRequest, "missing_proxy", "Chưa nhập địa chỉ proxy")
+		return
+	}
+
+	cfg, err := proxycheck.Parse(raw)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_proxy", err.Error())
+		return
+	}
+
+	timeout := 8 * time.Second
+	if s.cfg.WorkerTimeout > 0 && s.cfg.WorkerTimeout < timeout {
+		timeout = s.cfg.WorkerTimeout
+	}
+	result := proxycheck.Check(r.Context(), cfg, payload.Target, timeout)
+
+	if account.ID > 0 {
+		status := "offline"
+		if result.OK {
+			status = "online"
+		}
+		if err := s.db.SetAccountProxy(r.Context(), account.ID, cfg.Raw, status, time.Now().Unix()); err != nil {
+			s.log.Warn("cannot save proxy state", "account", account.ID, "error", err)
+		}
+		level := "info"
+		if !result.OK {
+			level = "warn"
+		}
+		s.db.Log(r.Context(), level, "proxy", "Kiểm tra proxy "+cfg.Raw, map[string]any{
+			"accountId": account.ID, "ok": result.OK, "latencyMs": result.LatencyMs,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"result": result})
 }
 
 func maskPhone(phone string) string {

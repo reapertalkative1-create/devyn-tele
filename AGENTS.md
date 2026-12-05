@@ -55,7 +55,7 @@ Frontend không có build step cho JS: sửa file là chạy. Chỉ CSS cần `b
 ## Quy tắc code
 
 - **Go**: `internal/*` không import `cmd/*`. Handler trả JSON `{code, message}` cho lỗi; `writeError` và `workerError` lo mapping. Đừng để lộ chi tiết worker ra client.
-- **SQLite**: thêm cột phải cập nhật cả `CREATE TABLE` lẫn câu `SELECT`/`INSERT` tương ứng — thiếu một chỗ sẽ làm test store fail.
+- **SQLite**: thêm cột phải cập nhật cả `CREATE TABLE` lẫn câu `SELECT`/`INSERT` tương ứng — thiếu một chỗ sẽ làm test store fail. Cột thêm sau release đầu phải có entry trong `DB.migrate()` (`ALTER TABLE ... ADD COLUMN`, bỏ qua lỗi duplicate column) để DB cũ vẫn mở được.
 - **Tailwind**: không `@apply` một class tự định nghĩa (gây "Cannot apply unknown utility class"). Chỉ `@apply` utility có sẵn; component tự viết bằng CSS thường hoặc dùng class trong HTML.
 - **JS view**: mỗi view export `renderX(root)` trả về cleanup (hoặc `() => {}`). Dùng `h()` từ `ui.js`, `toast()` để báo, `state` từ `store.js`.
 - **Drawer mobile**: luôn dùng `openDrawer()` / `closeDrawer()` trong `app.js`; `route()` tự đóng drawer. Đừng toggle class `-translate-x-full` rải rác.
@@ -63,7 +63,7 @@ Frontend không có build step cho JS: sửa file là chạy. Chỉ CSS cần `b
 
 ## Kiểm thử
 
-- Go: `internal/api` (HTTP qua cookiejar), `internal/integration` (pipeline thật ↔ fake worker), `internal/store`, `internal/config`, `internal/auth`, `internal/peers`, `internal/ratelimit`.
+- Go: `internal/api` (HTTP qua cookiejar), `internal/integration` (pipeline thật ↔ fake worker), `internal/store`, `internal/config`, `internal/auth`, `internal/peers`, `internal/ratelimit`, `internal/proxycheck` (SOCKS5/HTTP server giả trong test).
 - Python: `tests/test_api.py`, `tests/test_peers.py`, `tests/test_integration_tcp.py`.
 - Playwright: `tests/e2e/app.spec.js`, harness `tests/e2e/serve.mjs` (fake worker token `e2e-worker-token`, admin `e2e` / `e2e-password-123`, port `DEVYN_E2E_PORT` mặc định 8099).
 

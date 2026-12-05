@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -30,6 +31,9 @@ CREATE TABLE IF NOT EXISTS accounts (
     username    TEXT NOT NULL DEFAULT '',
     tg_user_id  INTEGER NOT NULL DEFAULT 0,
     last_error  TEXT NOT NULL DEFAULT '',
+    proxy       TEXT NOT NULL DEFAULT '',
+    proxy_status TEXT NOT NULL DEFAULT 'unknown',
+    proxy_checked_at INTEGER NOT NULL DEFAULT 0,
     created_at  INTEGER NOT NULL,
     updated_at  INTEGER NOT NULL
 );
@@ -119,7 +123,28 @@ func Open(dataDir string) (*DB, error) {
 		conn.Close()
 		return nil, err
 	}
-	return &DB{sql: conn}, nil
+	db := &DB{sql: conn}
+	if err := db.migrate(); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+// migrate adds columns introduced after the first release. SQLite lacks
+// "ADD COLUMN IF NOT EXISTS", so duplicate-column errors are ignored.
+func (d *DB) migrate() error {
+	columns := []struct{ name, ddl string }{
+		{"proxy", `ALTER TABLE accounts ADD COLUMN proxy TEXT NOT NULL DEFAULT ''`},
+		{"proxy_status", `ALTER TABLE accounts ADD COLUMN proxy_status TEXT NOT NULL DEFAULT 'unknown'`},
+		{"proxy_checked_at", `ALTER TABLE accounts ADD COLUMN proxy_checked_at INTEGER NOT NULL DEFAULT 0`},
+	}
+	for _, col := range columns {
+		if _, err := d.sql.Exec(col.ddl); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+			return fmt.Errorf("migrate %s: %w", col.name, err)
+		}
+	}
+	return nil
 }
 
 // Close releases the database handle.
@@ -129,24 +154,31 @@ func (d *DB) Close() error { return d.sql.Close() }
 func (d *DB) Ping(ctx context.Context) error { return d.sql.PingContext(ctx) }
 
 type Account struct {
-	ID        int64  `json:"id"`
-	Name      string `json:"name"`
-	Phone     string `json:"phone"`
-	SessionID string `json:"-"`
-	Status    string `json:"status"`
-	Username  string `json:"username"`
-	TGUserID  int64  `json:"tgUserId"`
-	LastError string `json:"lastError"`
-	CreatedAt int64  `json:"createdAt"`
-	UpdatedAt int64  `json:"updatedAt"`
+	ID             int64  `json:"id"`
+	Name           string `json:"name"`
+	Phone          string `json:"phone"`
+	SessionID      string `json:"-"`
+	Status         string `json:"status"`
+	Username       string `json:"username"`
+	TGUserID       int64  `json:"tgUserId"`
+	LastError      string `json:"lastError"`
+	Proxy          string `json:"proxy"`
+	ProxyStatus    string `json:"proxyStatus"`
+	ProxyCheckedAt int64  `json:"proxyCheckedAt"`
+	CreatedAt      int64  `json:"createdAt"`
+	UpdatedAt      int64  `json:"updatedAt"`
 }
 
 func (d *DB) CreateAccount(ctx context.Context, a Account) (Account, error) {
 	now := time.Now().Unix()
+	if a.ProxyStatus == "" {
+		a.ProxyStatus = "unknown"
+	}
 	res, err := d.sql.ExecContext(ctx,
-		`INSERT INTO accounts(name, phone, session_id, status, username, tg_user_id, last_error, created_at, updated_at)
-		 VALUES(?,?,?,?,?,?,?,?,?)`,
-		a.Name, a.Phone, a.SessionID, a.Status, a.Username, a.TGUserID, a.LastError, now, now)
+		`INSERT INTO accounts(name, phone, session_id, status, username, tg_user_id, last_error, proxy, proxy_status, created_at, updated_at)
+		 VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		a.Name, a.Phone, a.SessionID, a.Status, a.Username, a.TGUserID, a.LastError,
+		a.Proxy, a.ProxyStatus, now, now)
 	if err != nil {
 		return Account{}, err
 	}
@@ -157,7 +189,8 @@ func (d *DB) CreateAccount(ctx context.Context, a Account) (Account, error) {
 
 func (d *DB) ListAccounts(ctx context.Context) ([]Account, error) {
 	rows, err := d.sql.QueryContext(ctx,
-		`SELECT id, name, phone, session_id, status, username, tg_user_id, last_error, created_at, updated_at
+		`SELECT id, name, phone, session_id, status, username, tg_user_id, last_error,
+		        proxy, proxy_status, proxy_checked_at, created_at, updated_at
 		 FROM accounts ORDER BY id DESC`)
 	if err != nil {
 		return nil, err
@@ -167,12 +200,44 @@ func (d *DB) ListAccounts(ctx context.Context) ([]Account, error) {
 	for rows.Next() {
 		var a Account
 		if err := rows.Scan(&a.ID, &a.Name, &a.Phone, &a.SessionID, &a.Status, &a.Username,
-			&a.TGUserID, &a.LastError, &a.CreatedAt, &a.UpdatedAt); err != nil {
+			&a.TGUserID, &a.LastError, &a.Proxy, &a.ProxyStatus, &a.ProxyCheckedAt,
+			&a.CreatedAt, &a.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
 	}
 	return out, rows.Err()
+}
+
+// GetAccount returns a single account by id.
+func (d *DB) GetAccount(ctx context.Context, id int64) (Account, error) {
+	var a Account
+	err := d.sql.QueryRowContext(ctx,
+		`SELECT id, name, phone, session_id, status, username, tg_user_id, last_error,
+		        proxy, proxy_status, proxy_checked_at, created_at, updated_at
+		 FROM accounts WHERE id = ?`, id).
+		Scan(&a.ID, &a.Name, &a.Phone, &a.SessionID, &a.Status, &a.Username,
+			&a.TGUserID, &a.LastError, &a.Proxy, &a.ProxyStatus, &a.ProxyCheckedAt,
+			&a.CreatedAt, &a.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Account{}, ErrNotFound
+	}
+	return a, err
+}
+
+// SetAccountProxy stores the proxy address and the outcome of the latest check.
+func (d *DB) SetAccountProxy(ctx context.Context, id int64, proxy, status string, checkedAt int64) error {
+	res, err := d.sql.ExecContext(ctx,
+		`UPDATE accounts SET proxy = ?, proxy_status = ?, proxy_checked_at = ?, updated_at = ? WHERE id = ?`,
+		proxy, status, checkedAt, time.Now().Unix(), id)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (d *DB) UpdateAccountAuth(ctx context.Context, id int64, sessionID, status, username string, tgUserID int64, lastErr string) error {

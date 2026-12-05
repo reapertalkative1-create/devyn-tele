@@ -110,6 +110,29 @@ test.describe("Accounts", () => {
     await dialog.getByRole("button", { name: "Gửi mã đăng nhập" }).click();
     await expect(dialog.getByText("Số điện thoại không hợp lệ")).toBeVisible();
   });
+
+  test("kiểm tra proxy báo lỗi khi địa chỉ sai", async ({ page, isMobile }) => {
+    await nav(page, "Accounts", isMobile);
+    await page.getByRole("button", { name: "Kiểm tra proxy" }).first().click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("heading", { name: "Kiểm tra proxy" })).toBeVisible();
+    await dialog.getByRole("button", { name: "Kiểm tra", exact: true }).click();
+    await expect(dialog.getByText("Chưa nhập địa chỉ proxy")).toBeVisible();
+
+    await dialog.getByPlaceholder("socks5://user:pass@127.0.0.1:1080").fill("ftp://x:21");
+    await dialog.getByRole("button", { name: "Kiểm tra", exact: true }).click();
+    await expect(dialog.getByText(/không được hỗ trợ/)).toBeVisible();
+  });
+
+  test("kiểm tra proxy tới cổng đóng báo thất bại", async ({ page, isMobile }) => {
+    await nav(page, "Accounts", isMobile);
+    await page.getByRole("button", { name: "Kiểm tra proxy" }).first().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByPlaceholder("socks5://user:pass@127.0.0.1:1080").fill("socks5://127.0.0.1:1");
+    await dialog.getByRole("button", { name: "Kiểm tra", exact: true }).click();
+    await expect(dialog.getByText("Không hoạt động")).toBeVisible({ timeout: 15_000 });
+    await expect(dialog.getByText(/Không kết nối được proxy/)).toBeVisible();
+  });
 });
 
 test.describe("Settings", () => {

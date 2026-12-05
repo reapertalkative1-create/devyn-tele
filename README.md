@@ -66,13 +66,23 @@ stop.bat
 | Trang | Chức năng |
 | --- | --- |
 | Dashboard | Thống kê tài khoản/kênh/job, trạng thái kết nối Telegram, nhật ký gần đây |
-| Accounts | Đăng nhập Telegram bằng số điện thoại (gửi mã → mã/2FA), đăng xuất, xem trạng thái |
+| Accounts | Đăng nhập Telegram bằng số điện thoại (gửi mã → mã/2FA), đăng xuất, xem trạng thái; kiểm tra proxy SOCKS5/HTTP |
 | Channels | Thêm @username / link t.me / link mời, tự resolve qua worker, kiểm tra lại, xóa |
 | Jobs | Tạo tác vụ chuyển tiếp (tin mới nhất hoặc theo ID), theo dõi tiến trình từng nhóm đích, hủy giữa chừng |
 | Logs | Nhật ký hệ thống có lọc theo mức |
 | Settings | Chỉnh giới hạn vận hành (nghỉ giây, số tin/phút), xem thông tin môi trường |
 
 Hàng đợi job chạy tuần tự một job tại một thời điểm. Tiến trình được ghi xuống SQLite nên job dở dang do crash sẽ được đưa về `pending` khi khởi động lại (`RecoverStaleJobs`).
+
+### Kiểm tra proxy
+
+Trang Accounts có nút **Kiểm tra proxy** (thanh công cụ) và nút khiên trên từng tài khoản.
+
+- Backend thực hiện bắt tay thật: mở TCP tới proxy, thương lượng SOCKS5 (kèm xác thực user/pass nếu có) hoặc gửi `CONNECT` cho proxy HTTP/HTTPS, rồi yêu cầu proxy nối tới `api.telegram.org:443`. Vì vậy kết quả phản ánh việc proxy có định tuyến được tới Telegram hay không, không chỉ là cổng có mở.
+- Hỗ trợ `socks5://`, `socks5h://`, `socks://`, `http://`, `https://`; chuỗi trần `host:port` mặc định là SOCKS5.
+- Kết quả gồm OK/thất bại, thời gian phản hồi (ms), độ trễ và thông điệp lỗi cụ thể (bị từ chối, cần xác thực, timeout…).
+- Kiểm tra gắn với một tài khoản sẽ lưu địa chỉ proxy và trạng thái `online`/`offline` vào tài khoản đó, hiển thị ngay dưới tên.
+- Đây là công cụ *kiểm tra*: phiên Telegram (Telethon) vẫn kết nối trực tiếp, chưa định tuyến qua proxy đã lưu.
 
 ## Biến môi trường
 
@@ -127,6 +137,7 @@ backend-go/
   internal/ratelimit/   giãn cách + trần/phút
   internal/tgworker/    HTTP client tới worker
   internal/peers/       parse tham chiếu kênh
+  internal/proxycheck/  kiểm tra proxy SOCKS5/HTTP tới Telegram
   internal/integration/ test pipeline
 telegram-worker/
   devyn_worker/         aiohttp app + Telethon service
