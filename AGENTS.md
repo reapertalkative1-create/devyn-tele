@@ -1,0 +1,83 @@
+# AGENTS.md
+
+Hướng dẫn cho agent làm việc trong repo này. Đọc trước khi sửa code.
+
+## Quy ước môi trường (Windows)
+
+Shell mặc định là **PowerShell 5.1**. Mỗi lệnh phải có prefix PATH vì PATH có thể thiếu công cụ:
+
+```powershell
+$env:Path = [System.Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [System.Environment]::GetEnvironmentVariable('Path','User')
+```
+
+- Dùng `npm.cmd` / `npx.cmd`; `npm.ps1` bị ExecutionPolicy chặn.
+- `NoDefaultCurrentDirectoryInExePath=1`: gọi `.\install.bat`, `.\.venv\Scripts\python.exe` hoặc đường dẫn tuyệt đối, không gọi trần tên file trong thư mục hiện tại.
+- Không có gcc → SQLite phải là `modernc.org/sqlite` (pure Go). Đừng thêm driver cgo.
+- pip: luôn `--no-cache-dir` (cache có thể bị từ chối quyền).
+- Viết file UTF-8 no BOM:
+
+```powershell
+[System.IO.File]::WriteAllText($path, $body, (New-Object System.Text.UTF8Encoding($false)))
+```
+
+- Python cần `PYTHONIOENCODING=utf-8` nếu in tiếng Việt ra console (nếu không sẽ `UnicodeEncodeError: 'charmap'`).
+
+## Kiến trúc
+
+`Browser → Go backend (:8080) → Python worker (:8090) → Telegram`
+
+- Trình duyệt **không bao giờ** thấy `DEVYN_WORKER_TOKEN`. Token chỉ đi Go ↔ worker.
+- Phiên dashboard: cookie `devyn_session` ký HMAC-SHA256 bởi Go (`internal/auth`). Không dùng itsdangerous/Flask.
+- Mọi secret sinh bởi `scripts/make-env.ps1` vào `.env`. `.env.example` để trống secret.
+- `frontend/` là SPA thuần JS (không framework, không bundler). Router dựa trên `location.hash`.
+
+## Lệnh thường dùng
+
+```powershell
+# Go
+cd backend-go; go vet ./...; go test ./...
+go build -o ..\devyn-backend.exe .\cmd\devyn
+
+# Python worker
+.venv\Scripts\python.exe -m pytest            # trong telegram-worker/
+.venv\Scripts\python.exe -m devyn_worker      # chạy worker trực tiếp
+
+# Frontend
+npm.cmd run build:css                          # rebuild Tailwind
+node --check frontend\assets\js\app.js         # và mọi file trong assets/js
+
+# E2E
+npx.cmd playwright test
+```
+
+Frontend không có build step cho JS: sửa file là chạy. Chỉ CSS cần `build:css`.
+
+## Quy tắc code
+
+- **Go**: `internal/*` không import `cmd/*`. Handler trả JSON `{code, message}` cho lỗi; `writeError` và `workerError` lo mapping. Đừng để lộ chi tiết worker ra client.
+- **SQLite**: thêm cột phải cập nhật cả `CREATE TABLE` lẫn câu `SELECT`/`INSERT` tương ứng — thiếu một chỗ sẽ làm test store fail.
+- **Tailwind**: không `@apply` một class tự định nghĩa (gây "Cannot apply unknown utility class"). Chỉ `@apply` utility có sẵn; component tự viết bằng CSS thường hoặc dùng class trong HTML.
+- **JS view**: mỗi view export `renderX(root)` trả về cleanup (hoặc `() => {}`). Dùng `h()` từ `ui.js`, `toast()` để báo, `state` từ `store.js`.
+- **Drawer mobile**: luôn dùng `openDrawer()` / `closeDrawer()` trong `app.js`; `route()` tự đóng drawer. Đừng toggle class `-translate-x-full` rải rác.
+- Không thêm comment vào code trừ khi được yêu cầu.
+
+## Kiểm thử
+
+- Go: `internal/api` (HTTP qua cookiejar), `internal/integration` (pipeline thật ↔ fake worker), `internal/store`, `internal/config`, `internal/auth`, `internal/peers`, `internal/ratelimit`.
+- Python: `tests/test_api.py`, `tests/test_peers.py`, `tests/test_integration_tcp.py`.
+- Playwright: `tests/e2e/app.spec.js`, harness `tests/e2e/serve.mjs` (fake worker token `e2e-worker-token`, admin `e2e` / `e2e-password-123`, port `DEVYN_E2E_PORT` mặc định 8099).
+
+Sau khi sửa backend, **rebuild `devyn-backend.exe`** trước khi chạy Playwright, vì harness dùng binary đã build.
+
+## Bảo mật
+
+- Không log token/secret. Không trả token worker về client.
+- Bind `127.0.0.1` mặc định.
+- `.gitignore` đã loại `.env`, `data/`, `logs/`, `*.exe`, `.venv/`, `node_modules/`.
+- Credentials Telegram (`DEVYN_TG_API_ID/HASH`) do người dùng điền, không hardcode.
+
+## Điểm cần biết khi debug
+
+- `configured: false` ở `/health` = thiếu Telegram API credentials, không phải lỗi code.
+- `start.bat` có thể "treo" khi gọi qua pipe của tool shell do child process giữ stdout — không phải bug; chạy detached rồi kiểm tra `/api/health`.
+- `DEVYN_ENV_FILE` trỏ file không tồn tại sẽ **tắt** dò `.env` (dùng cho test).

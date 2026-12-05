@@ -1,0 +1,121 @@
+/**
+ * E2E harness: starts the real Go backend against a fake Telegram worker and
+ * a temp data dir, then serves the built frontend through the backend itself.
+ */
+import { spawn } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const ROOT = resolve(import.meta.dirname, "../..");
+const PORT = Number(process.env.DEVYN_E2E_PORT || 8099);
+const WORKER_PORT = PORT + 1;
+
+const dataDir = mkdtempSync(join(tmpdir(), "devyn-e2e-"));
+mkdirSync(dataDir, { recursive: true });
+
+const WORKER_TOKEN = "e2e-worker-token";
+
+// --- Fake Telegram worker ------------------------------------------------
+const jobs = new Map();
+const workerServer = createServer((req, res) => {
+  const send = (status, body) => {
+    res.writeHead(status, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+  const chunks = [];
+  req.on("data", (c) => chunks.push(c));
+  req.on("end", () => {
+    const raw = Buffer.concat(chunks).toString("utf8");
+    const body = raw ? JSON.parse(raw) : {};
+    const url = new URL(req.url, "http://localhost");
+
+    if (req.headers.authorization !== `Bearer ${WORKER_TOKEN}` && url.pathname !== "/health") {
+      return send(401, { code: "unauthorized", message: "bad token" });
+    }
+    if (url.pathname === "/health") return send(200, { ok: true, configured: true });
+    if (url.pathname === "/status")
+      return send(200, {
+        ok: true, configured: true, connected: true, authorized: true,
+        username: "devyn_e2e", userId: 7, lastError: "",
+      });
+    if (url.pathname === "/peers/resolve")
+      return send(200, {
+        id: 42, title: `Kênh ${body.ref}`, username: String(body.ref).replace(/^@/, ""),
+        kind: "channel", memberCount: 4321, joined: true,
+      });
+    if (url.pathname === "/forward" && req.method === "POST") {
+      const id = body.jobId;
+      const job = {
+        status: "running", polls: 0,
+        targets: (body.targets || []).map((t) => ({ target: t, status: "pending", forwarded: 0, error: "" })),
+      };
+      jobs.set(id, job);
+      return send(200, serialize(id, job));
+    }
+    const poll = url.pathname.match(/^\/forward\/(.+)$/);
+    if (poll && req.method === "GET") {
+      const job = jobs.get(poll[1]);
+      if (!job) return send(404, { code: "not_found", message: "no job" });
+      job.polls += 1;
+      if (job.polls >= 1) {
+        job.status = "completed";
+        for (const t of job.targets) {
+          t.status = "completed";
+          t.forwarded = 3;
+        }
+      }
+      return send(200, serialize(poll[1], job));
+    }
+    if (poll && req.method === "DELETE") return send(200, { ok: true });
+    return send(404, { code: "not_found", message: "unknown" });
+  });
+});
+
+function serialize(id, job) {
+  const done = job.targets.filter((t) => t.status === "completed").length;
+  const failed = job.targets.filter((t) => t.status === "failed").length;
+  return { jobId: id, status: job.status, done, failed, targets: job.targets };
+}
+
+await new Promise((ok) => workerServer.listen(WORKER_PORT, "127.0.0.1", ok));
+
+// --- Environment for the Go backend -------------------------------------
+const env = {
+  ...process.env,
+  DEVYN_ENV: "test",
+  DEVYN_ADDR: `127.0.0.1:${PORT}`,
+  DEVYN_DATA_DIR: join(dataDir, "data"),
+  DEVYN_FRONTEND_DIR: join(ROOT, "frontend"),
+  DEVYN_WORKER_URL: `http://127.0.0.1:${WORKER_PORT}`,
+  DEVYN_WORKER_TOKEN: WORKER_TOKEN,
+  DEVYN_ADMIN_USER: "e2e",
+  DEVYN_ADMIN_PASSWORD: "e2e-password-123",
+  DEVYN_SESSION_SECRET: "e2e-session-secret-value-0123456789",
+  DEVYN_SESSION_TTL: "1h",
+  DEVYN_DEFAULT_DELAY: "1",
+  DEVYN_MAX_PER_MINUTE: "60",
+};
+
+const exe = join(ROOT, "devyn-backend.exe");
+if (!existsSync(exe)) {
+  console.error("devyn-backend.exe missing. Run install.bat first.");
+  process.exit(1);
+}
+
+const backend = spawn(exe, [], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
+backend.stdout.on("data", (d) => process.stdout.write(`[backend] ${d}`));
+backend.stderr.on("data", (d) => process.stderr.write(`[backend] ${d}`));
+
+const shutdown = () => {
+  try { backend.kill(); } catch {}
+  try { workerServer.close(); } catch {}
+  process.exit(0);
+};
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);
+process.on("exit", shutdown);
+
+// Keep the process alive; Playwright kills it after the run.
+setInterval(() => {}, 1 << 30);

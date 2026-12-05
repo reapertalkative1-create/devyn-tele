@@ -1,0 +1,155 @@
+# Devyn
+
+Ứng dụng chuyển tiếp tin nhắn Telegram chạy local: backend **Go**, worker tích hợp Telegram bằng **Python (Telethon)**, giao diện **HTML5 + Tailwind** (dark theme, responsive PC/mobile). Dữ liệu lưu trong **SQLite**.
+
+```
+Browser ──► Go backend (:8080) ──► Python worker (:8090) ──► Telegram
+                 │                       │
+             SQLite (data/)          session files (data/)
+```
+
+Token giữa Go và worker (`DEVYN_WORKER_TOKEN`) chỉ tồn tại ở hai tiến trình backend, không bao giờ trả về trình duyệt. Phiên đăng nhập dashboard dùng cookie HMAC-SHA256 do Go ký.
+
+## Yêu cầu
+
+- Windows 10/11, PowerShell 5.1+
+- Go 1.22+ (đã kiểm thử với 1.27)
+- Python 3.10+ (đã kiểm thử với 3.12/3.13)
+- Node.js 20+ và npm (dùng để build Tailwind CSS và chạy test E2E)
+- Git (tuỳ chọn, chỉ để quản lý phiên bản)
+
+## Cài đặt
+
+```bat
+install.bat
+```
+
+Script sẽ:
+
+1. Kiểm tra Go / Python / Node / npm / Git.
+2. Sinh `.env` với mật khẩu admin và secret ngẫu nhiên (nếu chưa có `.env`).
+3. Tạo `.venv`, cài Telethon + aiohttp + pytest.
+4. Cài npm packages và build `frontend/assets/css/app.css`.
+5. Build `devyn-backend.exe` và chạy `-check` để xác thực cấu hình.
+
+## Cấu hình Telegram API
+
+Mở `.env` và điền:
+
+```ini
+DEVYN_TG_API_ID=1234567
+DEVYN_TG_API_HASH=abcdef0123456789abcdef0123456789
+```
+
+Lấy tại <https://my.telegram.org/apps>. Không có hai giá trị này worker vẫn chạy nhưng `/health` trả `configured: false` và mọi thao tác Telegram sẽ báo lỗi cấu hình.
+
+## Chạy
+
+```bat
+start.bat
+```
+
+- Dashboard: <http://127.0.0.1:8080>
+- Đăng nhập bằng `DEVYN_ADMIN_USER` / `DEVYN_ADMIN_PASSWORD` trong `.env`.
+- Log: `logs/backend.log`, `logs/worker.log` (kèm `*.err.log`).
+
+Dừng toàn bộ:
+
+```bat
+stop.bat
+```
+
+Đặt `DEVYN_NO_BROWSER=1` trước khi chạy `start.bat` để không tự mở trình duyệt.
+
+## Tính năng
+
+| Trang | Chức năng |
+| --- | --- |
+| Dashboard | Thống kê tài khoản/kênh/job, trạng thái kết nối Telegram, nhật ký gần đây |
+| Accounts | Đăng nhập Telegram bằng số điện thoại (gửi mã → mã/2FA), đăng xuất, xem trạng thái |
+| Channels | Thêm @username / link t.me / link mời, tự resolve qua worker, kiểm tra lại, xóa |
+| Jobs | Tạo tác vụ chuyển tiếp (tin mới nhất hoặc theo ID), theo dõi tiến trình từng nhóm đích, hủy giữa chừng |
+| Logs | Nhật ký hệ thống có lọc theo mức |
+| Settings | Chỉnh giới hạn vận hành (nghỉ giây, số tin/phút), xem thông tin môi trường |
+
+Hàng đợi job chạy tuần tự một job tại một thời điểm. Tiến trình được ghi xuống SQLite nên job dở dang do crash sẽ được đưa về `pending` khi khởi động lại (`RecoverStaleJobs`).
+
+## Biến môi trường
+
+| Biến | Mặc định | Ý nghĩa |
+| --- | --- | --- |
+| `DEVYN_ENV` | `development` | Nhãn môi trường |
+| `DEVYN_ADDR` | `127.0.0.1:8080` | Địa chỉ backend |
+| `DEVYN_DATA_DIR` | `data` | Thư mục SQLite + session |
+| `DEVYN_FRONTEND_DIR` | `frontend` | Thư mục tĩnh |
+| `DEVYN_ADMIN_USER` | — | Tên đăng nhập dashboard |
+| `DEVYN_ADMIN_PASSWORD` | — | Mật khẩu (≥ 8 ký tự) |
+| `DEVYN_SESSION_SECRET` | — | Khoá ký cookie (≥ 16 ký tự) |
+| `DEVYN_SESSION_TTL` | `12h` | Thời hạn phiên |
+| `DEVYN_DEFAULT_DELAY` | `4` | Nghỉ mặc định giữa các lần gửi (giây) |
+| `DEVYN_MAX_PER_MINUTE` | `20` | Giới hạn tin/phút |
+| `DEVYN_WORKER_URL` | `http://127.0.0.1:8090` | Địa chỉ worker |
+| `DEVYN_WORKER_TOKEN` | — | Bearer token Go ↔ worker |
+| `DEVYN_WORKER_TIMEOUT` | `30s` | Timeout gọi worker |
+| `DEVYN_WORKER_ADDR` | `127.0.0.1:8090` | Địa chỉ lắng nghe của worker |
+| `DEVYN_TG_API_ID` / `DEVYN_TG_API_HASH` | — | Telegram API credentials |
+| `DEVYN_TG_SESSION_DIR` | `data/telegram-sessions` | Nơi lưu session Telethon |
+
+Biến môi trường thắng giá trị trong `.env`. `.env` được tìm từ thư mục hiện tại lên tối đa 4 cấp; đặt `DEVYN_ENV_FILE` để chỉ định file cụ thể.
+
+## Kiểm thử
+
+```bat
+:: Go: unit + integration (backend thật ↔ fake worker)
+cd backend-go
+go test ./...
+
+:: Python worker
+.venv\Scripts\python.exe -m pytest
+
+:: E2E: backend thật + fake worker + Playwright (desktop Chrome + Pixel 7)
+cd ..
+npx playwright test
+```
+
+Playwright cần `npx playwright install chromium` một lần. Harness ở `tests/e2e/serve.mjs` dựng worker giả và chạy `devyn-backend.exe` trên dữ liệu tạm.
+
+## Cấu trúc
+
+```
+backend-go/
+  cmd/devyn/            entry point, cờ -check
+  internal/config/      nạp .env + validate
+  internal/store/       SQLite (modernc, pure Go)
+  internal/auth/        phiên HMAC
+  internal/api/         HTTP handlers + middleware
+  internal/jobs/        runner hàng đợi
+  internal/ratelimit/   giãn cách + trần/phút
+  internal/tgworker/    HTTP client tới worker
+  internal/peers/       parse tham chiếu kênh
+  internal/integration/ test pipeline
+telegram-worker/
+  devyn_worker/         aiohttp app + Telethon service
+  tests/                pytest
+frontend/
+  index.html, login.html
+  assets/css/           input.css (nguồn) + app.css (build)
+  assets/js/            ui, api, components, store, app + views/
+scripts/                make-env, start-stack, stop-stack
+tests/e2e/              harness + Playwright specs
+install.bat start.bat stop.bat
+```
+
+## Ghi chú vận hành
+
+- Worker dùng `modernc.org/sqlite` tương thích ở backend nên **không cần gcc**.
+- Trên PowerShell, luôn thêm `--no-cache-dir` khi pip install nếu cache bị chặn quyền.
+- Nếu log tiếng Việt lỗi `UnicodeEncodeError`, đảm bảo `PYTHONIOENCODING=utf-8` (start-stack đã đặt).
+- Không commit `.env`, `data/`, `logs/`, `*.exe`, `.venv/`, `node_modules/` — `.gitignore` đã chặn.
+
+## Bảo mật
+
+- Chỉ bind `127.0.0.1`; ứng dụng không phơi ra mạng ngoài.
+- Mọi secret sinh tự động, lưu trong `.env` (đã gitignore).
+- So sánh mật khẩu constant-time; cookie phiên có HMAC + hạn dùng.
+- Worker chỉ nhận Bearer token đúng, không nhận lệnh từ trình duyệt.

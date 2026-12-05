@@ -1,0 +1,148 @@
+import { test, expect } from "@playwright/test";
+
+const USER = "e2e";
+const PASS = "e2e-password-123";
+
+async function login(page) {
+  await page.goto("/login.html");
+  await page.getByLabel("Tên đăng nhập").fill(USER);
+  await page.getByLabel("Mật khẩu").fill(PASS);
+  await page.getByRole("button", { name: "Đăng nhập" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("heading", { name: "Tổng quan vận hành" })).toBeVisible();
+}
+
+/** Navigate via the sidebar, opening the drawer first on mobile. */
+async function nav(page, label, isMobile) {
+  if (isMobile) {
+    const drawerOpen = await page.locator("#sidebar").evaluate((el) => !el.classList.contains("-translate-x-full"));
+    if (!drawerOpen) await page.getByRole("button", { name: "Mở menu" }).click();
+  }
+  await page.getByRole("link", { name: label, exact: true }).click();
+  await expect(page.locator("#page-title")).toHaveText(label);
+}
+
+test.describe("Xác thực", () => {
+  test("chuyển hướng khi chưa đăng nhập", async ({ page }) => {
+    await page.goto("/");
+    await expect(page).toHaveURL(/login\.html/);
+    await expect(page.getByRole("heading", { name: "Đăng nhập dashboard" })).toBeVisible();
+  });
+
+  test("báo lỗi khi sai mật khẩu", async ({ page }) => {
+    await page.goto("/login.html");
+    await page.getByLabel("Tên đăng nhập").fill(USER);
+    await page.getByLabel("Mật khẩu").fill("wrong-password");
+    await page.getByRole("button", { name: "Đăng nhập" }).click();
+    await expect(page.getByRole("alert")).toContainText("Sai tên đăng nhập");
+  });
+
+  test("đăng nhập và đăng xuất", async ({ page, isMobile }) => {
+    await login(page);
+    if (isMobile) await page.getByRole("button", { name: "Mở menu" }).click();
+    await page.getByTitle("Đăng xuất").click();
+    await expect(page).toHaveURL(/login\.html/);
+  });
+});
+
+test.describe("Dashboard", () => {
+  test.beforeEach(async ({ page }) => login(page));
+
+  test("hiển thị thẻ thống kê và trạng thái worker", async ({ page }) => {
+    const main = page.getByRole("main");
+    await expect(main.getByText("Kênh / nhóm", { exact: true })).toBeVisible();
+    await expect(main.getByText("Trạng thái Telegram")).toBeVisible();
+    await expect(main.getByText("devyn_e2e")).toBeVisible({ timeout: 10_000 });
+  });
+
+  test("điều hướng tới mọi mục", async ({ page, isMobile }) => {
+    for (const label of ["Accounts", "Channels", "Jobs", "Logs", "Settings", "Dashboard"]) {
+      await nav(page, label, isMobile);
+    }
+  });
+});
+
+test.describe("Channels", () => {
+  test.beforeEach(async ({ page }) => login(page));
+
+  test("thêm kênh qua worker và xóa", async ({ page, isMobile }) => {
+    await nav(page, "Channels", isMobile);
+    await page.getByRole("button", { name: "Thêm kênh" }).first().click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await dialog.getByPlaceholder("@kenh_dich hoặc https://t.me/+AbCdEfGh").fill("@e2e_channel");
+    await dialog.getByRole("button", { name: "Thêm kênh" }).click();
+
+    await expect(page.getByText("Kênh @e2e_channel", { exact: true })).toBeVisible();
+    await expect(page.getByText("4.321")).toBeVisible();
+
+    page.once("dialog", (d) => d.accept());
+    await page.getByTitle("Xóa").first().click();
+    await expect(page.getByText("Chưa có kênh nào")).toBeVisible();
+  });
+});
+
+test.describe("Jobs", () => {
+  test.beforeEach(async ({ page }) => login(page));
+
+  test("yêu cầu tài khoản trước khi tạo tác vụ", async ({ page, isMobile }) => {
+    await nav(page, "Jobs", isMobile);
+    await page.getByRole("button", { name: "Tạo tác vụ" }).first().click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("Chưa có tài khoản")).toBeVisible();
+    await dialog.getByPlaceholder("@kenh_nguon hoặc t.me/kenh_nguon").fill("@src");
+    await dialog.getByPlaceholder(/Mỗi dòng một nhóm/).fill("@target1");
+    await dialog.getByRole("button", { name: "Bắt đầu" }).click();
+    await expect(dialog.getByText(/Chưa có tài khoản|Tài khoản chưa đăng nhập/).first()).toBeVisible();
+  });
+});
+
+test.describe("Accounts", () => {
+  test.beforeEach(async ({ page }) => login(page));
+
+  test("mở hộp thoại thêm tài khoản", async ({ page, isMobile }) => {
+    await nav(page, "Accounts", isMobile);
+    await expect(page.getByText("Đã đăng nhập: devyn_e2e")).toBeVisible({ timeout: 10_000 });
+    await page.getByRole("button", { name: "Thêm tài khoản" }).first().click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByPlaceholder("+84900000000")).toBeVisible();
+    await dialog.getByPlaceholder("+84900000000").fill("123");
+    await dialog.getByRole("button", { name: "Gửi mã đăng nhập" }).click();
+    await expect(dialog.getByText("Số điện thoại không hợp lệ")).toBeVisible();
+  });
+});
+
+test.describe("Settings", () => {
+  test.beforeEach(async ({ page }) => login(page));
+
+  test("cập nhật giới hạn vận hành", async ({ page, isMobile }) => {
+    await nav(page, "Settings", isMobile);
+    await expect(page.getByText("Thông tin môi trường")).toBeVisible();
+    await page.locator('input[type="number"]').first().fill("9");
+    await page.getByRole("button", { name: "Lưu thay đổi" }).click();
+    await expect(page.getByText("Đã lưu cấu hình")).toBeVisible();
+  });
+});
+
+test.describe("Logs", () => {
+  test.beforeEach(async ({ page }) => login(page));
+
+  test("hiển thị nhật ký đăng nhập và lọc", async ({ page, isMobile }) => {
+    await nav(page, "Logs", isMobile);
+    await expect(page.getByText("Đăng nhập dashboard").first()).toBeVisible();
+    await page.getByRole("button", { name: "Error", exact: true }).click();
+    await expect(page.getByText("Không có sự kiện")).toBeVisible();
+  });
+});
+
+test.describe("Responsive", () => {
+  test("mobile không tràn ngang", async ({ page, isMobile }) => {
+    test.skip(!isMobile, "chỉ chạy trên project mobile");
+    await login(page);
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(2);
+    await expect(page.getByRole("button", { name: "Mở menu" })).toBeVisible();
+  });
+});

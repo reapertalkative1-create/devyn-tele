@@ -1,0 +1,86 @@
+/** Typed fetch wrapper for the Go backend API. */
+
+export class ApiError extends Error {
+  constructor(message, { code = "error", status = 0, retryAfter = 0 } = {}) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+    this.status = status;
+    this.retryAfter = retryAfter;
+  }
+}
+
+async function request(method, path, body) {
+  const options = {
+    method,
+    credentials: "same-origin",
+    headers: { Accept: "application/json" },
+  };
+  if (body !== undefined) {
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(body);
+  }
+
+  let response;
+  try {
+    response = await fetch(path, options);
+  } catch (error) {
+    throw new ApiError("Không kết nối được backend", { code: "network_error" });
+  }
+
+  if (response.status === 204) return null;
+
+  let payload = null;
+  const text = await response.text();
+  if (text) {
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      payload = { error: { message: text } };
+    }
+  }
+
+  if (!response.ok) {
+    const detail = payload?.error || payload?.detail || {};
+    const message =
+      (typeof detail === "string" ? detail : detail.message) ||
+      payload?.message ||
+      `Yêu cầu thất bại (${response.status})`;
+    throw new ApiError(message, {
+      code: detail.code || "http_error",
+      status: response.status,
+      retryAfter: detail.retryAfter || 0,
+    });
+  }
+  return payload;
+}
+
+export const api = {
+  session: () => request("GET", "/api/auth/session"),
+  login: (username, password) => request("POST", "/api/auth/login", { username, password }),
+  logout: () => request("POST", "/api/auth/logout", {}),
+  overview: () => request("GET", "/api/overview"),
+
+  accounts: () => request("GET", "/api/accounts"),
+  deleteAccount: (id) => request("DELETE", `/api/accounts/${id}`),
+  loginStart: (name, phone) => request("POST", "/api/accounts/login/start", { name, phone }),
+  loginCode: (accountId, sessionId, code) =>
+    request("POST", "/api/accounts/login/code", { accountId, sessionId, code }),
+  loginPassword: (accountId, sessionId, password) =>
+    request("POST", "/api/accounts/login/password", { accountId, sessionId, password }),
+
+  channels: () => request("GET", "/api/channels"),
+  addChannel: (payload) => request("POST", "/api/channels", payload),
+  deleteChannel: (id) => request("DELETE", `/api/channels/${id}`),
+  checkChannel: (id) => request("POST", `/api/channels/${id}/check`, {}),
+
+  jobs: (limit = 50) => request("GET", `/api/jobs?limit=${limit}`),
+  job: (id) => request("GET", `/api/jobs/${id}`),
+  createJob: (payload) => request("POST", "/api/jobs", payload),
+  cancelJob: (id) => request("POST", `/api/jobs/${id}/cancel`, {}),
+
+  logs: (limit = 100) => request("GET", `/api/logs?limit=${limit}`),
+  settings: () => request("GET", "/api/settings"),
+  updateSettings: (payload) => request("PUT", "/api/settings", payload),
+  workerStatus: () => request("GET", "/api/worker/status"),
+};

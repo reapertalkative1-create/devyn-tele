@@ -1,0 +1,39 @@
+# Secrets
+.env
+.env.local
+
+# Data & session material (never commit)
+data/
+logs/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+data/telegram-sessions/
+
+# Binaries
+*.exe
+*.exe~
+devyn-backend.exe
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+package-lock.json
+
+# Playwright
+test-results/
+playwright-report/
+blob-report/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

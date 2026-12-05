@@ -1,0 +1,16 @@
+{
+  "name": "devyn",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Devyn Telegram forwarder dashboard",
+  "scripts": {
+    "build:css": "tailwindcss -i ./frontend/assets/css/input.css -o ./frontend/assets/css/app.css --minify",
+    "watch:css": "tailwindcss -i ./frontend/assets/css/input.css -o ./frontend/assets/css/app.css --watch",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.0",
+    "@tailwindcss/cli": "^4.3.5",
+    "tailwindcss": "^4.3.5"
+  }
+}

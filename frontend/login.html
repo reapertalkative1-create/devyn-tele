@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="vi" class="h-full">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Devyn · Đăng nhập</title>
+    <meta name="theme-color" content="#07080a" />
+    <link rel="stylesheet" href="/assets/css/app.css" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='5' fill='%2310b981'/><path d='M19 5 9 13l-3-2-2 8 8-2-2-3z' fill='%2307080a'/></svg>" />
+  </head>
+  <body class="grid h-full place-items-center p-4">
+    <main class="w-full max-w-sm">
+      <div class="mb-6 flex items-center gap-2.5">
+        <div class="flex size-9 items-center justify-center rounded-lg border border-accent-600/50 bg-accent-500/15 text-accent-300">
+          <svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4z" /></svg>
+        </div>
+        <div>
+          <p class="text-[15px] font-semibold tracking-tight text-mist-100">devyn</p>
+          <p class="font-mono text-[10px] text-ink-500">telegram forwarder</p>
+        </div>
+      </div>
+
+      <section class="surface p-5">
+        <h1 class="text-[14px] font-semibold tracking-tight text-mist-100">Đăng nhập dashboard</h1>
+        <p class="mt-1 text-[12px] text-mist-400">Chỉ dùng cho quản trị viên cục bộ.</p>
+
+        <form id="login-form" class="mt-4 space-y-3" novalidate>
+          <div>
+            <label class="label" for="username">Tên đăng nhập</label>
+            <input id="username" name="username" class="input" autocomplete="username" required />
+          </div>
+          <div>
+            <label class="label" for="password">Mật khẩu</label>
+            <input id="password" name="password" class="input" type="password" autocomplete="current-password" required />
+          </div>
+          <p id="error" class="hidden rounded-lg border border-danger-500/40 bg-danger-500/10 px-3 py-2 text-[11px] text-danger-400" role="alert"></p>
+          <button id="submit" class="btn-primary w-full py-2" type="submit">Đăng nhập</button>
+        </form>
+      </section>
+
+      <p class="mt-4 text-center font-mono text-[10px] text-ink-500">
+        Chạy localhost · thông tin đăng nhập lấy từ .env
+      </p>
+    </main>
+
+    <script type="module">
+      const form = document.getElementById("login-form");
+      const error = document.getElementById("error");
+      const submit = document.getElementById("submit");
+
+      const showError = (message) => {
+        error.textContent = message;
+        error.classList.remove("hidden");
+      };
+
+      fetch("/api/auth/session", { credentials: "same-origin" })
+        .then((r) => r.json())
+        .then((session) => {
+          if (session?.authenticated) location.replace("/");
+        })
+        .catch(() => {});
+
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        error.classList.add("hidden");
+        const username = form.username.value.trim();
+        const password = form.password.value;
+        if (!username || !password) return showError("Nhập đầy đủ tên đăng nhập và mật khẩu");
+
+        submit.disabled = true;
+        submit.textContent = "Đang đăng nhập…";
+        try {
+          const response = await fetch("/api/auth/login", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username, password }),
+          });
+          if (!response.ok) {
+            const body = await response.json().catch(() => null);
+            throw new Error(body?.error?.message || "Sai tên đăng nhập hoặc mật khẩu");
+          }
+          location.replace("/");
+        } catch (err) {
+          showError(err.message);
+          submit.disabled = false;
+          submit.textContent = "Đăng nhập";
+        }
+      });
+    </script>
+  </body>
+</html>
