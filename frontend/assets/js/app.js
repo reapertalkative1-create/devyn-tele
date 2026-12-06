@@ -77,14 +77,14 @@ function renderShell() {
       "div",
       { class: "flex items-center gap-2.5 border-b border-ink-800 px-4 py-3.5" },
       h("div", {
-        class: "flex size-7 items-center justify-center rounded-md border border-accent-600/50 bg-accent-500/15 text-accent-300",
+        class: "logo-glow flex size-8 items-center justify-center rounded-lg border border-accent-600/50 bg-gradient-to-br from-accent-500/25 to-accent-600/10 text-accent-300",
         html: icon("send", "size-4"),
       }),
       h(
         "div",
         { class: "min-w-0" },
-        h("p", { class: "text-[13px] font-semibold tracking-tight text-mist-100" }, "devyn"),
-        h("p", { class: "font-mono text-[10px] text-ink-500" }, "telegram forwarder"),
+        h("p", { class: "wordmark wordmark-sm" }, "Devyn"),
+        h("p", { class: "mt-0.5 font-mono text-[9px] tracking-[0.14em] text-ink-500" }, "Forwarder"),
       ),
       h(
         "button",

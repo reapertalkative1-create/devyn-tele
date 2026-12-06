@@ -96,6 +96,26 @@
   .chip {
     @apply inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider;
   }
+  .wordmark {
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.1;
+    text-transform: uppercase;
+    letter-spacing: 0.26em;
+    background-image: linear-gradient(96deg, var(--color-accent-300) 0%, #eafff5 46%, var(--color-accent-400) 100%);
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+  }
+  .wordmark-sm {
+    font-size: 13px;
+    letter-spacing: 0.24em;
+  }
+  .logo-glow {
+    box-shadow:
+      0 0 0 1px rgb(16 185 129 / 0.16),
+      0 0 20px -6px rgb(16 185 129 / 0.5);
+  }
   .stat-value {
     @apply font-mono text-2xl font-semibold tracking-tight tabular-nums;
   }
