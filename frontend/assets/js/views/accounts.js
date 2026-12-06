@@ -2,6 +2,7 @@ import { h, icon, toast } from "../ui.js";
 import { api } from "../api.js";
 import { card, statusBadge, emptyState, skeleton, spinner, modal, field } from "../components.js";
 import { addTeardown } from "../store.js";
+import { createProxyPanel } from "./proxy-panel.js";
 
 export async function renderAccounts(root) {
   const listBox = h("div", { class: "space-y-2" }, skeleton(3));
@@ -17,7 +18,7 @@ export async function renderAccounts(root) {
 
   const proxyBtn = h(
     "button",
-    { class: "btn-ghost", onclick: () => openProxyDialog({ accounts: accountsCache, onDone: refresh }) },
+    { class: "btn-ghost", onclick: () => openProxyCheckDialog() },
     h("span", { html: icon("shield", "size-4") }),
     "Kiểm tra proxy",
   );
@@ -153,7 +154,7 @@ export async function renderAccounts(root) {
 
   const quickCheckProxy = async (account, button) => {
     if (!account.proxy) {
-      openProxyDialog({ accounts: accountsCache, account, onDone: refresh });
+      openProxyDialog({ accounts: accountsCache, account, onDone: load });
       return;
     }
     button.disabled = true;
@@ -218,8 +219,23 @@ function accounts_displayProxy(proxy) {
 }
 
 /**
- * Proxy check dialog. Works standalone (test any address) or scoped to an
- * account, in which case a successful check is saved to that account.
+ * Bulk proxy checker dialog opened from the Accounts page. The workspace is
+ * embedded so users never leave the accounts screen, and the dialog is wide so
+ * the results table has room on desktop.
+ */
+function openProxyCheckDialog() {
+  const dialog = modal({
+    title: "Kiểm tra proxy",
+    wide: true,
+    body: createProxyPanel(),
+    footer: [h("button", { class: "btn-ghost", onclick: () => dialog.close() }, "Đóng")],
+  });
+  return dialog;
+}
+
+/**
+ * Single proxy dialog scoped to one account. Used by the per-row shield button
+ * when an account has no proxy yet, so the address can be saved and checked.
  */
 function openProxyDialog({ accounts = [], account = null, onDone } = {}) {
   const proxyInput = h("input", {

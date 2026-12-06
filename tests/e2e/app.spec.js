@@ -22,6 +22,15 @@ async function nav(page, label, isMobile) {
   await expect(page.locator("#page-title")).toHaveText(label);
 }
 
+/** Open the bulk proxy checker from the Accounts page and return its dialog. */
+async function openProxyPanel(page, isMobile) {
+  await nav(page, "Accounts", isMobile);
+  await page.getByRole("button", { name: "Kiểm tra proxy" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Kiểm tra proxy" })).toBeVisible();
+  return dialog;
+}
+
 test.describe("Xác thực", () => {
   test("chuyển hướng khi chưa đăng nhập", async ({ page }) => {
     await page.goto("/");
@@ -56,7 +65,7 @@ test.describe("Dashboard", () => {
   });
 
   test("điều hướng tới mọi mục", async ({ page, isMobile }) => {
-    for (const label of ["Accounts", "Proxies", "Channels", "Jobs", "Logs", "Settings", "Dashboard"]) {
+    for (const label of ["Accounts", "Channels", "Jobs", "Logs", "Settings", "Dashboard"]) {
       await nav(page, label, isMobile);
     }
   });
@@ -112,88 +121,79 @@ test.describe("Accounts", () => {
   });
 
   test("kiểm tra proxy báo lỗi khi địa chỉ sai", async ({ page, isMobile }) => {
-    await nav(page, "Accounts", isMobile);
-    await page.getByRole("button", { name: "Kiểm tra proxy" }).first().click();
-    const dialog = page.getByRole("dialog");
-    await expect(dialog.getByRole("heading", { name: "Kiểm tra proxy" })).toBeVisible();
-    await dialog.getByRole("button", { name: "Kiểm tra", exact: true }).click();
-    await expect(dialog.getByText("Chưa nhập địa chỉ proxy")).toBeVisible();
-
-    await dialog.getByPlaceholder("socks5://user:pass@127.0.0.1:1080").fill("ftp://x:21");
-    await dialog.getByRole("button", { name: "Kiểm tra", exact: true }).click();
-    await expect(dialog.getByText(/không được hỗ trợ/)).toBeVisible();
-  });
-
-  test("kiểm tra proxy tới cổng đóng báo thất bại", async ({ page, isMobile }) => {
-    await nav(page, "Accounts", isMobile);
-    await page.getByRole("button", { name: "Kiểm tra proxy" }).first().click();
-    const dialog = page.getByRole("dialog");
-    await dialog.getByPlaceholder("socks5://user:pass@127.0.0.1:1080").fill("socks5://127.0.0.1:1");
-    await dialog.getByRole("button", { name: "Kiểm tra", exact: true }).click();
-    await expect(dialog.getByText("Không hoạt động")).toBeVisible({ timeout: 15_000 });
-    await expect(dialog.getByText(/Không kết nối được proxy/)).toBeVisible();
-  });
-});
-
-test.describe("Proxies", () => {
-  test.beforeEach(async ({ page }) => login(page));
-
-  test("nạp danh sách và lọc trùng", async ({ page, isMobile }) => {
-    await nav(page, "Proxies", isMobile);
-    await page.getByRole("textbox").first().fill("1.1.1.1:1080\nsocks5://1.1.1.1:1080\n2.2.2.2:1080\n");
-    await page.getByRole("button", { name: "Nạp danh sách" }).click();
-    await expect(page.getByRole("button", { name: /Tất cả 2/ })).toBeVisible();
-    await expect(page.getByText("2.2.2.2:1080")).toBeVisible();
+    const dialog = await openProxyPanel(page, isMobile);
+    await dialog.getByRole("textbox").first().fill("ftp://x:21");
+    await dialog.getByRole("button", { name: "Nạp danh sách" }).click();
+    await expect(dialog.getByText("Chưa có proxy")).toBeVisible();
   });
 
   test("kiểm tra proxy báo die với cổng đóng", async ({ page, isMobile }) => {
-    await nav(page, "Proxies", isMobile);
-    await page.getByRole("textbox").first().fill("socks5://127.0.0.1:1");
-    await page.getByRole("button", { name: "Nạp danh sách" }).click();
-    await page.getByRole("button", { name: "Kiểm tra tất cả" }).click();
-    await expect(page.getByRole("button", { name: /Die 1/ })).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByText("Die", { exact: true }).first()).toBeVisible();
-    await expect(page.getByText(/Không kết nối được proxy/)).toBeVisible();
+    const dialog = await openProxyPanel(page, isMobile);
+    await dialog.getByRole("textbox").first().fill("socks5://127.0.0.1:1");
+    await dialog.getByRole("button", { name: "Nạp danh sách" }).click();
+    await dialog.getByRole("button", { name: "Kiểm tra tất cả" }).click();
+    await expect(dialog.getByRole("button", { name: /Die 1/ })).toBeVisible({ timeout: 20_000 });
+    await expect(dialog.getByText("Die", { exact: true }).first()).toBeVisible();
+    await expect(dialog.getByText(/Không kết nối được proxy/)).toBeVisible();
+  });
+
+  test("ô thống kê lọc được danh sách proxy", async ({ page, isMobile }) => {
+    const dialog = await openProxyPanel(page, isMobile);
+    await dialog.getByRole("textbox").first().fill("socks5://127.0.0.1:1");
+    await dialog.getByRole("button", { name: "Nạp danh sách" }).click();
+    await dialog.getByRole("button", { name: "Kiểm tra tất cả" }).click();
+    await expect(dialog.getByRole("button", { name: /Die 1/ })).toBeVisible({ timeout: 20_000 });
+
+    await dialog.getByRole("button", { name: /Sống 0/ }).click();
+    await expect(dialog.getByText("Chưa có proxy sống nào")).toBeVisible();
+
+    await dialog.getByRole("button", { name: /Tổng 1/ }).click();
+    await expect(dialog.getByText("socks5://127.0.0.1:1")).toBeVisible();
+  });
+
+  test("nạp danh sách và lọc trùng", async ({ page, isMobile }) => {
+    const dialog = await openProxyPanel(page, isMobile);
+    await dialog.getByRole("textbox").first().fill("1.1.1.1:1080\nsocks5://1.1.1.1:1080\n2.2.2.2:1080\n");
+    await dialog.getByRole("button", { name: "Nạp danh sách" }).click();
+    await expect(dialog.getByRole("button", { name: /Tổng 2/ })).toBeVisible();
+    await expect(dialog.getByText("2.2.2.2:1080")).toBeVisible();
+
+    await dialog.getByRole("button", { name: /Đã lọc trùng 1/ }).click();
+    await expect(dialog.getByText("Đã bỏ 1 dòng trùng khi nạp.")).toBeVisible();
   });
 
   test("loại bỏ proxy die", async ({ page, isMobile }) => {
-    await nav(page, "Proxies", isMobile);
-    await page.getByRole("textbox").first().fill("socks5://127.0.0.1:1");
-    await page.getByRole("button", { name: "Nạp danh sách" }).click();
-    await page.getByRole("button", { name: "Kiểm tra tất cả" }).click();
-    await expect(page.getByRole("button", { name: /Die 1/ })).toBeVisible({ timeout: 20_000 });
-    await page.getByRole("button", { name: "Loại bỏ proxy die" }).click();
-    await expect(page.getByText("Chưa có proxy")).toBeVisible();
+    const dialog = await openProxyPanel(page, isMobile);
+    await dialog.getByRole("textbox").first().fill("socks5://127.0.0.1:1");
+    await dialog.getByRole("button", { name: "Nạp danh sách" }).click();
+    await dialog.getByRole("button", { name: "Kiểm tra tất cả" }).click();
+    await expect(dialog.getByRole("button", { name: /Die 1/ })).toBeVisible({ timeout: 20_000 });
+    await dialog.getByRole("button", { name: "Loại bỏ proxy die" }).click();
+    await expect(dialog.getByText("Chưa có proxy")).toBeVisible();
   });
 
   test("xuất file proxy die", async ({ page, isMobile }) => {
-    await nav(page, "Proxies", isMobile);
-    await page.getByRole("textbox").first().fill("socks5://127.0.0.1:1");
-    await page.getByRole("button", { name: "Nạp danh sách" }).click();
-    await page.getByRole("button", { name: "Kiểm tra tất cả" }).click();
-    await expect(page.getByRole("button", { name: /Die 1/ })).toBeVisible({ timeout: 20_000 });
+    const dialog = await openProxyPanel(page, isMobile);
+    await dialog.getByRole("textbox").first().fill("socks5://127.0.0.1:1");
+    await dialog.getByRole("button", { name: "Nạp danh sách" }).click();
+    await dialog.getByRole("button", { name: "Kiểm tra tất cả" }).click();
+    await expect(dialog.getByRole("button", { name: /Die 1/ })).toBeVisible({ timeout: 20_000 });
 
     const download = page.waitForEvent("download");
-    await page.getByRole("button", { name: "Xuất proxy die" }).click();
+    await dialog.getByRole("button", { name: "Xuất proxy die" }).click();
     const file = await download;
     expect(file.suggestedFilename()).toMatch(/devyn-proxies-dead-\d{8}-\d{4}\.txt/);
   });
 
   test("nút lọc trùng loại bỏ proxy lặp", async ({ page, isMobile }) => {
-    await nav(page, "Proxies", isMobile);
-    await page.getByRole("textbox").first().fill("1.1.1.1:1080\n1.1.1.1:1080\nsocks5://1.1.1.1:1080\n2.2.2.2:1080");
-    await page.getByRole("checkbox").uncheck();
-    await page.getByRole("button", { name: "Nạp danh sách" }).click();
-    await expect(page.getByRole("button", { name: /Tất cả 4/ })).toBeVisible();
-    await page.getByRole("button", { name: "Lọc trùng" }).click();
-    await expect(page.getByRole("button", { name: /Tất cả 2/ })).toBeVisible();
-  });
-
-  test("từ chối địa chỉ sai định dạng", async ({ page, isMobile }) => {
-    await nav(page, "Proxies", isMobile);
-    await page.getByRole("textbox").first().fill("khong-phai-proxy");
-    await page.getByRole("button", { name: "Nạp danh sách" }).click();
-    await expect(page.getByText("Chưa có proxy")).toBeVisible();
+    const dialog = await openProxyPanel(page, isMobile);
+    await dialog.getByRole("textbox").first().fill("1.1.1.1:1080\n1.1.1.1:1080\nsocks5://1.1.1.1:1080\n2.2.2.2:1080");
+    await dialog.getByRole("checkbox").uncheck();
+    await dialog.getByRole("button", { name: "Nạp danh sách" }).click();
+    await expect(dialog.getByRole("button", { name: /Tổng 4/ })).toBeVisible();
+    await dialog.getByRole("button", { name: "Lọc trùng", exact: true }).click();
+    await expect(dialog.getByRole("button", { name: /Tổng 2/ })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: /Đã lọc trùng 2/ })).toBeVisible();
   });
 });
 
@@ -231,13 +231,13 @@ test.describe("Responsive", () => {
     await expect(page.getByRole("button", { name: "Mở menu" })).toBeVisible();
   });
 
-  test("trang Proxies không tràn ngang trên mobile", async ({ page, isMobile }) => {
+  test("bảng kiểm tra proxy không tràn ngang trên mobile", async ({ page, isMobile }) => {
     test.skip(!isMobile, "chỉ chạy trên project mobile");
     await login(page);
-    await nav(page, "Proxies", isMobile);
-    await page.getByRole("textbox").first().fill("1.1.1.1:1080\n2.2.2.2:1080");
-    await page.getByRole("button", { name: "Nạp danh sách" }).click();
-    await expect(page.getByRole("button", { name: /Tất cả 2/ })).toBeVisible();
+    const dialog = await openProxyPanel(page, isMobile);
+    await dialog.getByRole("textbox").first().fill("1.1.1.1:1080\n2.2.2.2:1080");
+    await dialog.getByRole("button", { name: "Nạp danh sách" }).click();
+    await expect(dialog.getByRole("button", { name: /Tổng 2/ })).toBeVisible();
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );

@@ -548,7 +548,7 @@ func TestCheckProxiesRejectsEmptyAndOversized(t *testing.T) {
 		t.Fatalf("empty status = %d, want 400", status)
 	}
 
-	many := make([]string, 301)
+	many := make([]string, 10001)
 	for i := range many {
 		many[i] = "1.1.1.1:1080"
 	}

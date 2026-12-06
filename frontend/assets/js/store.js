@@ -37,7 +37,6 @@ export function addTeardown(fn) {
 export const NAV = [
   { key: "dashboard", label: "Dashboard", icon: "dashboard" },
   { key: "accounts", label: "Accounts", icon: "accounts" },
-  { key: "proxies", label: "Proxies", icon: "shield" },
   { key: "channels", label: "Channels", icon: "channels" },
   { key: "jobs", label: "Jobs", icon: "jobs" },
   { key: "logs", label: "Logs", icon: "logs" },

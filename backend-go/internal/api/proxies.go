@@ -9,9 +9,9 @@ import (
 	"devyn/backend/internal/proxycheck"
 )
 
-// maxProxyBatch bounds a single bulk check so one request cannot pin the CPU
-// or flood outbound connections.
-const maxProxyBatch = 300
+// maxProxyBatch bounds a single bulk check. Large enough for real proxy dumps
+// while still preventing an unbounded request from exhausting connections.
+const maxProxyBatch = 10000
 
 // handleParseProxies normalises a pasted proxy list. It reports totals plus how
 // many lines were duplicates or invalid, and returns unique entries alongside
@@ -86,10 +86,10 @@ func (s *Server) handleCheckProxies(w http.ResponseWriter, r *http.Request, _ st
 	})
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"results":  rows,
-		"total":    len(values),
-		"alive":    alive,
-		"dead":     dead,
+		"results":   rows,
+		"total":     len(values),
+		"alive":     alive,
+		"dead":      dead,
 		"elapsedMs": time.Since(started).Milliseconds(),
 	})
 }

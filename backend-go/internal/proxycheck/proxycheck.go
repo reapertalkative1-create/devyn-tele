@@ -156,8 +156,21 @@ func Check(ctx context.Context, cfg Config, target string, timeout time.Duration
 
 	res.OK = true
 	res.LatencyMs = time.Since(started).Milliseconds()
-	res.Message = fmt.Sprintf("Proxy hoạt động, đã mở được kết nối tới %s", target)
+	res.Message = friendlyMessage(res.LatencyMs)
 	return res
+}
+
+// friendlyMessage turns a successful check into plain language for end users
+// instead of exposing protocol details like the CONNECT target.
+func friendlyMessage(latencyMs int64) string {
+	switch {
+	case latencyMs <= 400:
+		return fmt.Sprintf("Proxy sống, kết nối Telegram rất nhanh (%d ms)", latencyMs)
+	case latencyMs <= 900:
+		return fmt.Sprintf("Proxy sống, tốc độ khá ổn (%d ms)", latencyMs)
+	default:
+		return fmt.Sprintf("Proxy sống nhưng khá chậm (%d ms)", latencyMs)
+	}
 }
 
 func shortError(err error) string {

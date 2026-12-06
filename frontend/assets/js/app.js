@@ -5,7 +5,6 @@ import { api } from "./api.js";
 import { state, NAV, currentRoute, resetState } from "./store.js";
 import { renderDashboard } from "./views/dashboard.js";
 import { renderAccounts } from "./views/accounts.js";
-import { renderProxies } from "./views/proxies.js";
 import { renderChannels } from "./views/channels.js";
 import { renderJobs } from "./views/jobs.js";
 import { renderLogs } from "./views/logs.js";
@@ -14,7 +13,6 @@ import { renderSettings } from "./views/settings.js";
 const VIEWS = {
   dashboard: renderDashboard,
   accounts: renderAccounts,
-  proxies: renderProxies,
   channels: renderChannels,
   jobs: renderJobs,
   logs: renderLogs,

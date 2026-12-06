@@ -66,8 +66,7 @@ stop.bat
 | Trang | Chức năng |
 | --- | --- |
 | Dashboard | Thống kê tài khoản/kênh/job, trạng thái kết nối Telegram, nhật ký gần đây |
-| Accounts | Đăng nhập Telegram bằng số điện thoại (gửi mã → mã/2FA), đăng xuất, xem trạng thái; kiểm tra proxy SOCKS5/HTTP |
-| Proxies | Nạp danh sách proxy từ ô dán hoặc file .txt, lọc trùng, kiểm tra hàng loạt (ping, quốc gia, độ mạnh), loại bỏ proxy die, xuất file proxy sống/die |
+| Accounts | Đăng nhập Telegram bằng số điện thoại (gửi mã → mã/2FA), đăng xuất, xem trạng thái; kiểm tra proxy SOCKS5/HTTP đơn lẻ hoặc hàng loạt |
 | Channels | Thêm @username / link t.me / link mời, tự resolve qua worker, kiểm tra lại, xóa |
 | Jobs | Tạo tác vụ chuyển tiếp (tin mới nhất hoặc theo ID), theo dõi tiến trình từng nhóm đích, hủy giữa chừng |
 | Logs | Nhật ký hệ thống có lọc theo mức |
@@ -77,7 +76,7 @@ Hàng đợi job chạy tuần tự một job tại một thời điểm. Tiến
 
 ### Kiểm tra proxy
 
-Trang Accounts có nút **Kiểm tra proxy** (thanh công cụ) và nút khiên trên từng tài khoản.
+Trang Accounts có nút **Kiểm tra proxy** trên thanh công cụ (mở bảng kiểm tra hàng loạt) và nút khiên trên từng tài khoản (kiểm tra nhanh proxy đã lưu).
 
 - Backend thực hiện bắt tay thật: mở TCP tới proxy, thương lượng SOCKS5 (kèm xác thực user/pass nếu có) hoặc gửi `CONNECT` cho proxy HTTP/HTTPS, rồi yêu cầu proxy nối tới `api.telegram.org:443`. Vì vậy kết quả phản ánh việc proxy có định tuyến được tới Telegram hay không, không chỉ là cổng có mở.
 - Hỗ trợ `socks5://`, `socks5h://`, `socks://`, `http://`, `https://`; chuỗi trần `host:port` mặc định là SOCKS5.
@@ -85,16 +84,18 @@ Trang Accounts có nút **Kiểm tra proxy** (thanh công cụ) và nút khiên 
 - Kiểm tra gắn với một tài khoản sẽ lưu địa chỉ proxy và trạng thái `online`/`offline` vào tài khoản đó, hiển thị ngay dưới tên.
 - Đây là công cụ *kiểm tra*: phiên Telegram (Telethon) vẫn kết nối trực tiếp, chưa định tuyến qua proxy đã lưu.
 
-### Trang Proxies (kiểm tra hàng loạt)
+### Kiểm tra hàng loạt (trong Accounts)
 
-- **Nạp danh sách**: dán trực tiếp hoặc **Nhập file .txt**. Chấp nhận `host:port`, `host:port:user:pass`, `user:pass@host:port` và URL đầy đủ; dòng có `#` coi như chú thích, dòng trống bỏ qua.
+Bấm **Kiểm tra proxy** ở thanh công cụ Accounts để mở bảng kiểm tra hàng loạt, không rời trang Accounts:
+
+- **Nạp danh sách**: dán trực tiếp hoặc **Nhập file .txt** (nút xuất file nằm ngay cạnh). Chấp nhận `host:port`, `host:port:user:pass`, `user:pass@host:port` và URL đầy đủ; dòng có `#` coi như chú thích, dòng trống bỏ qua. Giới hạn 10.000 proxy mỗi lần.
 - **Lọc trùng**: bật sẵn khi nạp (so sánh theo dạng chuẩn hoá nên `1.1.1.1:1080` và `socks5://1.1.1.1:1080` là một), hoặc bấm nút **Lọc trùng** để gộp các dòng lặp đang có.
-- **Kiểm tra tất cả**: chạy song song (mặc định 12 luồng, tối đa 300 proxy/lần) tới `api.telegram.org:443`. Mỗi dòng hiện **ping (ms)**, **quốc gia** (cờ + tên + ISP), **độ mạnh** và thông điệp lỗi.
+- **Kiểm tra tất cả**: chạy song song tới `api.telegram.org:443`. Mỗi dòng hiện **ping (ms)**, **quốc gia** (cờ + tên + ISP), **độ mạnh** và thông điệp dễ hiểu cho người dùng.
 - **Độ mạnh**: `Mạnh` ≤ 400 ms, `Trung bình` ≤ 900 ms, `Yếu` > 900 ms, `Die` khi không kết nối được.
-- **Quốc gia**: tra qua ip-api.com; IP nội bộ/loopback hiện là "Nội bộ" 🏠. Không có mạng thì ô quốc gia để trống, không làm hỏng kết quả kiểm tra.
+- **Quốc gia**: tra qua ip-api.com (có cache theo IP, tạm dừng 90 giây khi bị giới hạn); IP nội bộ/loopback hiện là "Nội bộ" 🏠. Không có mạng thì ô quốc gia để trống, không làm hỏng kết quả kiểm tra.
 - **Loại bỏ proxy die**: xoá mọi dòng `Die` khỏi danh sách hiện tại.
 - **Xuất file**: tải `devyn-proxies-alive-YYYYMMDD-HHMM.txt` hoặc `...-dead-...txt`, mỗi dòng một proxy dạng chuẩn hoá.
-- Bộ lọc nhanh `Tất cả / Sống / Die / Chờ` kèm số lượng; mỗi dòng có nút xoá riêng.
+- Bốn ô **Tổng / Sống / Die / Đã lọc trùng** ở đầu bảng vừa là số liệu vừa là bộ lọc: bấm **Tổng**, **Sống** hoặc **Die** để chỉ xem nhóm tương ứng.
 
 ## Biến môi trường
 

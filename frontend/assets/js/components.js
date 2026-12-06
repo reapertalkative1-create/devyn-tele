@@ -141,7 +141,7 @@ export function skeleton(rows = 3) {
   );
 }
 
-export function modal({ title, body, footer, onClose }) {
+export function modal({ title, body, footer, onClose, wide = false }) {
   const overlay = h("div", {
     class: "fixed inset-0 z-40 flex items-end justify-center bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:p-4",
     role: "dialog",
@@ -153,15 +153,19 @@ export function modal({ title, body, footer, onClose }) {
   };
   const shell = h(
     "div",
-    { class: "surface w-full max-w-lg overflow-hidden rounded-b-none sm:rounded-xl" },
+    {
+      class: `surface flex w-full flex-col overflow-hidden rounded-b-none sm:rounded-xl ${
+        wide ? "max-h-[92vh] max-w-3xl sm:max-h-[88vh]" : "max-w-lg"
+      }`,
+    },
     h(
       "div",
-      { class: "flex items-center justify-between border-b border-ink-700/70 px-4 py-3" },
+      { class: "flex shrink-0 items-center justify-between border-b border-ink-700/70 px-4 py-3" },
       h("h2", { class: "text-[13px] font-semibold text-mist-100" }, title),
       h("button", { class: "btn-ghost size-7 !px-0", onclick: close, "aria-label": "Đóng" }, h("span", { html: icon("x", "size-4") })),
     ),
-    h("div", { class: "max-h-[70vh] overflow-y-auto p-4" }, body),
-    footer ? h("div", { class: "flex justify-end gap-2 border-t border-ink-700/70 px-4 py-3" }, footer) : null,
+    h("div", { class: `overflow-y-auto p-4 ${wide ? "flex-1" : "max-h-[70vh]"}` }, body),
+    footer ? h("div", { class: "flex shrink-0 justify-end gap-2 border-t border-ink-700/70 px-4 py-3" }, footer) : null,
   );
   overlay.append(shell);
   overlay.addEventListener("click", (event) => {

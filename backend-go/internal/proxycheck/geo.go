@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -26,14 +27,20 @@ type GeoInfo struct {
 type GeoClient struct {
 	Endpoint string
 	HTTP     *http.Client
+
+	mu      sync.Mutex
+	cache   map[string]*GeoInfo
+	backoff time.Time
 }
 
 // NewGeoClient builds a geo client with a short timeout so lookups cannot stall
-// a proxy check.
+// a proxy check. Results are cached per IP and the client pauses for a minute
+// after a rate limit, so checking thousands of proxies stays fast and polite.
 func NewGeoClient() *GeoClient {
 	return &GeoClient{
 		Endpoint: "http://ip-api.com/json/%s?fields=status,country,countryCode,city,isp",
 		HTTP:     &http.Client{Timeout: 4 * time.Second},
+		cache:    make(map[string]*GeoInfo, 512),
 	}
 }
 
@@ -55,7 +62,19 @@ func (g *GeoClient) Lookup(ctx context.Context, host string) *GeoInfo {
 		return &GeoInfo{CountryCode: "LO", Country: "Nội bộ", Flag: "🏠"}
 	}
 
-	endpoint := fmt.Sprintf(g.Endpoint, ip.String())
+	key := ip.String()
+	g.mu.Lock()
+	if cached, ok := g.cache[key]; ok {
+		g.mu.Unlock()
+		return cached
+	}
+	paused := time.Now().Before(g.backoff)
+	g.mu.Unlock()
+	if paused {
+		return nil
+	}
+
+	endpoint := fmt.Sprintf(g.Endpoint, key)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil
@@ -67,6 +86,12 @@ func (g *GeoClient) Lookup(ctx context.Context, host string) *GeoInfo {
 		return nil
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusTooManyRequests {
+		g.mu.Lock()
+		g.backoff = time.Now().Add(90 * time.Second)
+		g.mu.Unlock()
+		return nil
+	}
 	if response.StatusCode != http.StatusOK {
 		return nil
 	}
@@ -84,13 +109,17 @@ func (g *GeoClient) Lookup(ctx context.Context, host string) *GeoInfo {
 	if payload.Status != "success" || payload.CountryCode == "" {
 		return nil
 	}
-	return &GeoInfo{
+	info := &GeoInfo{
 		CountryCode: payload.CountryCode,
 		Country:     payload.Country,
 		City:        payload.City,
 		ISP:         payload.ISP,
 		Flag:        flagEmoji(payload.CountryCode),
 	}
+	g.mu.Lock()
+	g.cache[key] = info
+	g.mu.Unlock()
+	return info
 }
 
 // flagEmoji turns "VN" into 🇻🇳 using regional indicator symbols.
