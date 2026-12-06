@@ -5,9 +5,9 @@ import { addTeardown } from "../store.js";
 
 const LEVELS = [
   { key: "all", label: "Tất cả" },
-  { key: "info", label: "Info" },
-  { key: "warn", label: "Warn" },
-  { key: "error", label: "Error" },
+  { key: "info", label: "Thông tin" },
+  { key: "warn", label: "Cảnh báo" },
+  { key: "error", label: "Lỗi" },
 ];
 
 const LEVEL_TONES = {

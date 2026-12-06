@@ -84,7 +84,7 @@ function renderShell() {
         "div",
         { class: "min-w-0" },
         h("p", { class: "wordmark wordmark-sm" }, "Devyn"),
-        h("p", { class: "mt-0.5 font-mono text-[9px] tracking-[0.14em] text-ink-500" }, "Forwarder"),
+        h("p", { class: "mt-0.5 font-mono text-[9px] tracking-[0.14em] text-ink-500" }, "Chuyển tiếp"),
       ),
       h(
         "button",
@@ -141,7 +141,7 @@ function renderShell() {
         },
         h("span", { html: icon("menu", "size-4") }),
       ),
-      h("h1", { class: "text-[14px] font-semibold tracking-tight text-mist-100", id: "page-title" }, "Dashboard"),
+      h("h1", { class: "text-[14px] font-semibold tracking-tight text-mist-100", id: "page-title" }, "Tổng quan"),
     ),
   );
 
@@ -188,7 +188,7 @@ function syncNav(routeKey) {
 export function route() {
   const key = currentRoute();
   const view = VIEWS[key] || renderDashboard;
-  const label = NAV.find((item) => item.key === key)?.label || "Dashboard";
+  const label = NAV.find((item) => item.key === key)?.label || "Tổng quan";
   setTitle(label);
   syncNav(key);
   closeDrawer();

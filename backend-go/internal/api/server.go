@@ -224,7 +224,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		Secure:   s.cfg.Env == "production",
 		MaxAge:   int(s.cfg.SessionTTL.Seconds()),
 	})
-	s.db.Log(r.Context(), "info", "auth", "Đăng nhập dashboard", map[string]any{"username": payload.Username})
+	s.db.Log(r.Context(), "info", "auth", "Đăng nhập bảng điều khiển", map[string]any{"username": payload.Username})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"authenticated": true,
 		"username":      payload.Username,

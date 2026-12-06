@@ -35,12 +35,12 @@ export function addTeardown(fn) {
 }
 
 export const NAV = [
-  { key: "dashboard", label: "Dashboard", icon: "dashboard" },
-  { key: "accounts", label: "Accounts", icon: "accounts" },
-  { key: "channels", label: "Channels", icon: "channels" },
-  { key: "jobs", label: "Jobs", icon: "jobs" },
-  { key: "logs", label: "Logs", icon: "logs" },
-  { key: "settings", label: "Settings", icon: "settings" },
+  { key: "dashboard", label: "Tổng quan", icon: "dashboard" },
+  { key: "accounts", label: "Tài khoản", icon: "accounts" },
+  { key: "channels", label: "Kênh", icon: "channels" },
+  { key: "jobs", label: "Tác vụ", icon: "jobs" },
+  { key: "logs", label: "Nhật ký", icon: "logs" },
+  { key: "settings", label: "Cấu hình", icon: "settings" },
 ];
 
 export function currentRoute() {

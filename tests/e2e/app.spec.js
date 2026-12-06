@@ -18,13 +18,13 @@ async function nav(page, label, isMobile) {
     const drawerOpen = await page.locator("#sidebar").evaluate((el) => !el.classList.contains("-translate-x-full"));
     if (!drawerOpen) await page.getByRole("button", { name: "Mở menu" }).click();
   }
-  await page.getByRole("link", { name: label, exact: true }).click();
+  await page.locator("#sidebar").getByRole("link", { name: label, exact: true }).click();
   await expect(page.locator("#page-title")).toHaveText(label);
 }
 
 /** Open the bulk proxy checker from the Accounts page and return its dialog. */
 async function openProxyPanel(page, isMobile) {
-  await nav(page, "Accounts", isMobile);
+  await nav(page, "Tài khoản", isMobile);
   await page.getByRole("button", { name: "Kiểm tra proxy" }).first().click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "Kiểm tra proxy" })).toBeVisible();
@@ -35,7 +35,7 @@ test.describe("Xác thực", () => {
   test("chuyển hướng khi chưa đăng nhập", async ({ page }) => {
     await page.goto("/");
     await expect(page).toHaveURL(/login\.html/);
-    await expect(page.getByRole("heading", { name: "Đăng nhập dashboard" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Đăng nhập bảng điều khiển" })).toBeVisible();
   });
 
   test("báo lỗi khi sai mật khẩu", async ({ page }) => {
@@ -54,7 +54,7 @@ test.describe("Xác thực", () => {
   });
 });
 
-test.describe("Dashboard", () => {
+test.describe("Tổng quan", () => {
   test.beforeEach(async ({ page }) => login(page));
 
   test("hiển thị thẻ thống kê và trạng thái worker", async ({ page }) => {
@@ -65,7 +65,7 @@ test.describe("Dashboard", () => {
   });
 
   test("điều hướng tới mọi mục", async ({ page, isMobile }) => {
-    for (const label of ["Accounts", "Channels", "Jobs", "Logs", "Settings", "Dashboard"]) {
+    for (const label of ["Tài khoản", "Kênh", "Tác vụ", "Nhật ký", "Cấu hình", "Tổng quan"]) {
       await nav(page, label, isMobile);
     }
   });
@@ -75,7 +75,7 @@ test.describe("Channels", () => {
   test.beforeEach(async ({ page }) => login(page));
 
   test("thêm kênh qua worker và xóa", async ({ page, isMobile }) => {
-    await nav(page, "Channels", isMobile);
+    await nav(page, "Kênh", isMobile);
     await page.getByRole("button", { name: "Thêm kênh" }).first().click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
@@ -95,7 +95,7 @@ test.describe("Jobs", () => {
   test.beforeEach(async ({ page }) => login(page));
 
   test("yêu cầu tài khoản trước khi tạo tác vụ", async ({ page, isMobile }) => {
-    await nav(page, "Jobs", isMobile);
+    await nav(page, "Tác vụ", isMobile);
     await page.getByRole("button", { name: "Tạo tác vụ" }).first().click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByText("Chưa có tài khoản")).toBeVisible();
@@ -110,7 +110,7 @@ test.describe("Accounts", () => {
   test.beforeEach(async ({ page }) => login(page));
 
   test("mở hộp thoại thêm tài khoản", async ({ page, isMobile }) => {
-    await nav(page, "Accounts", isMobile);
+    await nav(page, "Tài khoản", isMobile);
     await expect(page.getByText("Đã đăng nhập: devyn_e2e")).toBeVisible({ timeout: 10_000 });
     await page.getByRole("button", { name: "Thêm tài khoản" }).first().click();
     const dialog = page.getByRole("dialog");
@@ -223,7 +223,7 @@ test.describe("Settings", () => {
   test.beforeEach(async ({ page }) => login(page));
 
   test("cập nhật giới hạn vận hành", async ({ page, isMobile }) => {
-    await nav(page, "Settings", isMobile);
+    await nav(page, "Cấu hình", isMobile);
     await expect(page.getByText("Thông tin môi trường")).toBeVisible();
     await page.locator('input[type="number"]').first().fill("9");
     await page.getByRole("button", { name: "Lưu thay đổi" }).click();
@@ -235,9 +235,9 @@ test.describe("Logs", () => {
   test.beforeEach(async ({ page }) => login(page));
 
   test("hiển thị nhật ký đăng nhập và lọc", async ({ page, isMobile }) => {
-    await nav(page, "Logs", isMobile);
-    await expect(page.getByText("Đăng nhập dashboard").first()).toBeVisible();
-    await page.getByRole("button", { name: "Error", exact: true }).click();
+    await nav(page, "Nhật ký", isMobile);
+    await expect(page.getByText("Đăng nhập bảng điều khiển").first()).toBeVisible();
+    await page.getByRole("button", { name: "Lỗi", exact: true }).click();
     await expect(page.getByText("Không có sự kiện")).toBeVisible();
   });
 });
