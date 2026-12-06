@@ -27,6 +27,9 @@ class FakeService:
     def sessions(self):
         return []
 
+    async def add_session_string(self, session_string: str, session_id: str = "") -> AuthState:
+        return AuthState(stage="ready", session_id="s2", username="imported", user_id=2)
+
     async def send_code(self, phone: str, session_id: str) -> AuthState:
         return AuthState(stage="code_sent", phone=phone, need_code=True, session_id="s1")
 

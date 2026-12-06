@@ -64,6 +64,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/accounts/login/start", s.withUser(s.handleLoginStart))
 	mux.HandleFunc("POST /api/accounts/login/code", s.withUser(s.handleLoginCode))
 	mux.HandleFunc("POST /api/accounts/login/password", s.withUser(s.handleLoginPassword))
+	mux.HandleFunc("POST /api/accounts/session/import", s.withUser(s.handleImportSession))
 	mux.HandleFunc("POST /api/accounts/proxy/check", s.withUser(s.handleCheckAccountProxy))
 	mux.HandleFunc("POST /api/proxies/parse", s.withUser(s.handleParseProxies))
 	mux.HandleFunc("POST /api/proxies/check", s.withUser(s.handleCheckProxies))

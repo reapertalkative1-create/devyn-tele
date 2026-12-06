@@ -57,6 +57,8 @@ const workerServer = createServer((req, res) => {
           { sessionId: "acct-e2e", connected: true, authorized: true, username: "devyn_e2e", userId: 7, phone: "+84900000000" },
         ],
       });
+    if (url.pathname === "/sessions/import")
+      return send(200, { stage: "ready", sessionId: body.sessionId || "acct-e2e", username: "imported_user", userId: 9 });
     if (url.pathname === "/auth/logout") return send(200, { ok: true });
     if (url.pathname === "/auth/send-code")
       return send(200, { stage: "code_sent", phone: body.phone, needCode: true, sessionId: "acct-e2e" });

@@ -7,7 +7,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from devyn_worker.api import create_app
 from devyn_worker.config import Settings
-from devyn_worker.errors import FloodWait
+from devyn_worker.errors import BadRequest, FloodWait
 from devyn_worker.telegram import AuthState, ForwardJob
 
 
@@ -39,6 +39,11 @@ class FakeService:
     def sessions(self):
         return [{"sessionId": "sess-1", "connected": True, "authorized": True,
                  "username": "devyn", "userId": 42, "phone": "+84900000000"}]
+
+    async def add_session_string(self, session_string: str, session_id: str = "") -> AuthState:
+        if len(session_string) < 32:
+            raise BadRequest("Session string quá ngắn, không hợp lệ")
+        return AuthState(stage="ready", session_id="sess-2", username="imported", user_id=99)
 
     async def send_code(self, phone: str, session_id: str) -> AuthState:
         return AuthState(stage="code_sent", phone=phone, need_code=True, session_id="sess-1")
@@ -184,3 +189,20 @@ async def test_sessions_listing(client: TestClient) -> None:
     body = await response.json()
     assert body["sessions"][0]["sessionId"] == "sess-1"
     assert body["sessions"][0]["authorized"] is True
+
+
+@pytest.mark.asyncio
+async def test_import_session_string(client: TestClient) -> None:
+    headers = {"Authorization": "Bearer secret"}
+    ok = await client.post(
+        "/sessions/import",
+        json={"sessionString": "x" * 64},
+        headers=headers,
+    )
+    assert ok.status == 200
+    body = await ok.json()
+    assert body["stage"] == "ready"
+    assert body["username"] == "imported"
+
+    bad = await client.post("/sessions/import", json={"sessionString": "short"}, headers=headers)
+    assert bad.status == 400

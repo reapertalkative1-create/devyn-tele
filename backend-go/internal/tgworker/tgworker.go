@@ -230,6 +230,13 @@ func (c *Client) SendCode(ctx context.Context, phone, sessionID string) (AuthSta
 	return s, err
 }
 
+// AddSession imports a Telethon session string as a new logged-in session.
+func (c *Client) AddSession(ctx context.Context, sessionString, sessionID string) (AuthState, error) {
+	var s AuthState
+	err := c.do(ctx, http.MethodPost, "/sessions/import", map[string]any{"sessionString": sessionString, "sessionId": sessionID}, &s)
+	return s, err
+}
+
 // SignIn submits the login code.
 func (c *Client) SignIn(ctx context.Context, code, sessionID string) (AuthState, error) {
 	var s AuthState

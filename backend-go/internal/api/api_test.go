@@ -580,6 +580,71 @@ func TestSaveCredentialsFailsWhenWorkerDown(t *testing.T) {
 	}
 }
 
+func TestImportSessionsCreatesAccounts(t *testing.T) {
+	var calls int
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		switch r.URL.Path {
+		case "/sessions/import":
+			calls++
+			ss, _ := body["sessionString"].(string)
+			if ss == "BAD" {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": "bad_request", "message": "Session không hợp lệ"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"stage": "ready", "sessionId": body["sessionId"], "username": "user1", "userId": 5,
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer worker.Close()
+
+	srv, db := newServer(t, worker.URL)
+	client := login(t, srv.URL)
+
+	status, body := doJSON(t, client, http.MethodPost, srv.URL+"/api/accounts/session/import",
+		map[string]any{"name": "acc", "sessionString": "GOODSS1\nBAD\nGOODSS2"})
+	if status != http.StatusOK {
+		t.Fatalf("status = %d body=%v", status, body)
+	}
+	if calls != 3 {
+		t.Fatalf("worker calls = %d, want 3", calls)
+	}
+	if got := len(body["imported"].([]any)); got != 2 {
+		t.Fatalf("imported = %d, want 2", got)
+	}
+	if got := len(body["failed"].([]any)); got != 1 {
+		t.Fatalf("failed = %d, want 1", got)
+	}
+
+	accounts, err := db.ListAccounts(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(accounts) != 2 {
+		t.Fatalf("accounts = %d, want 2", len(accounts))
+	}
+	for _, a := range accounts {
+		if a.SessionID == "" || a.Status != "online" {
+			t.Fatalf("account not linked: %+v", a)
+		}
+	}
+}
+
+func TestImportSessionsRejectsEmpty(t *testing.T) {
+	srv, _ := newServer(t, "http://127.0.0.1:1")
+	client := login(t, srv.URL)
+	status, _ := doJSON(t, client, http.MethodPost, srv.URL+"/api/accounts/session/import",
+		map[string]any{"sessionString": "   \n  "})
+	if status != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", status)
+	}
+}
+
 func TestStaticSPAFallback(t *testing.T) {
 	srv, _ := newServer(t, "http://127.0.0.1:1")
 	resp, err := http.Get(srv.URL + "/dashboard")

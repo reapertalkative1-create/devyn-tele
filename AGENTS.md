@@ -83,5 +83,6 @@ Sau khi sửa backend, **rebuild `devyn-backend.exe`** trước khi chạy Playw
 
 - `configured: false` ở `/health` = thiếu Telegram API credentials, không phải lỗi code. Nhập qua nút nhỏ **API ID / Hash** ở trang Tài khoản (mở hộp thoại), hoặc điền `.env`. Trạng thái Worker hiển thị ở trang **Cấu hình**.
 - Nhiều tài khoản = nhiều `TelegramClient` (mỗi `sessionId` một client trong `_clients`). Xóa tài khoản sẽ gọi worker `logout(sessionId)` để dọn session.
+- Nhập SS: `POST /api/accounts/session/import` (mỗi dòng một session string) → worker `add_session_string` giải mã `StringSession`, copy auth key sang file session mới (`acct-<random>.session`). Mỗi SS thành một account riêng.
 - `start.bat` có thể "treo" khi gọi qua pipe của tool shell do child process giữ stdout — không phải bug; chạy detached rồi kiểm tra `/api/health`.
 - `DEVYN_ENV_FILE` trỏ file không tồn tại sẽ **tắt** dò `.env` (dùng cho test).

@@ -68,6 +68,7 @@ export const api = {
     request("POST", "/api/accounts/login/code", { accountId, sessionId, code }),
   loginPassword: (accountId, sessionId, password) =>
     request("POST", "/api/accounts/login/password", { accountId, sessionId, password }),
+  importSessions: (payload) => request("POST", "/api/accounts/session/import", payload),
   checkProxy: (payload) => request("POST", "/api/accounts/proxy/check", payload),
   workerConfig: () => request("GET", "/api/worker/config"),
   saveCredentials: (apiId, apiHash) => request("POST", "/api/worker/credentials", { apiId, apiHash }),

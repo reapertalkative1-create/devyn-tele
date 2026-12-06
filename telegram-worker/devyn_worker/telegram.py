@@ -197,6 +197,7 @@ class TelegramService(Protocol):
     def config(self) -> dict[str, Any]: ...
     async def set_config(self, api_id: int, api_hash: str) -> dict[str, Any]: ...
     def sessions(self) -> list[dict[str, Any]]: ...
+    async def add_session_string(self, session_string: str, session_id: str = "") -> AuthState: ...
     async def send_code(self, phone: str, session_id: str) -> AuthState: ...
     async def sign_in(self, code: str, session_id: str) -> AuthState: ...
     async def password(self, password: str, session_id: str) -> AuthState: ...
@@ -393,6 +394,57 @@ class TelethonService:
             **kw,
         )
         return self._auth
+
+    async def add_session_string(self, session_string: str, session_id: str = "") -> AuthState:
+        """Import a Telethon StringSession and persist it as a file session."""
+        raw = (session_string or "").strip()
+        if not raw:
+            raise BadRequest("Session string trống")
+        if len(raw) < 32:
+            raise BadRequest("Session string quá ngắn, không hợp lệ")
+        self._require_config()
+        sid = (session_id or "").strip() or f"acct-{int(time.time() * 1000) % 10**10}"
+        self._session_path(sid)
+        from telethon import TelegramClient
+        from telethon.sessions import StringSession
+
+        api_id, api_hash = self._api
+        async with self._lock:
+            try:
+                source = StringSession(raw)
+                temp = TelegramClient(source, api_id, api_hash)
+            except Exception as exc:
+                raise BadRequest("Session string không hợp lệ") from exc
+            try:
+                await temp.connect()
+                if not await temp.is_user_authorized():
+                    raise BadRequest("Session string đã hết hiệu lực, hãy lấy lại")
+                me = await temp.get_me()
+                dest = self._new_client(sid)
+                await dest.connect()
+                dest.session.set_dc(source.dc_id, source.server_address, source.port)
+                dest.session.auth_key = source.auth_key
+                dest.session.save()
+                self._clients[sid] = dest
+            except Exception as exc:
+                if isinstance(exc, BadRequest):
+                    raise
+                raise _translate(exc) from exc
+            finally:
+                try:
+                    await temp.disconnect()
+                except Exception:  # pragma: no cover
+                    pass
+            self._set_phase(
+                sid,
+                authorized=True,
+                phone="",
+                username=getattr(me, "username", "") or "",
+                userId=int(getattr(me, "id", 0) or 0),
+            )
+            state = self._state_for(sid, "ready", need_code=False, need_password=False)
+            log.info("telegram session imported sid=%s user=%s", sid, state.username or state.user_id)
+            return state
 
     async def send_code(self, phone: str, session_id: str) -> AuthState:
         phone = (phone or "").strip()

@@ -3,6 +3,7 @@ package api
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -94,6 +95,89 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request, _ s
 	}
 	s.db.Log(r.Context(), "info", "account", "Đã xóa tài khoản", map[string]any{"id": id})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// handleImportSession imports one or more Telethon session strings, creating a
+// separate account/session for each so many Telegram accounts can be added at
+// once. Each line of the payload is one session string.
+func (s *Server) handleImportSession(w http.ResponseWriter, r *http.Request, _ string) {
+	var payload struct {
+		Name          string   `json:"name"`
+		SessionString string   `json:"sessionString"`
+		Sessions      []string `json:"sessions"`
+	}
+	if err := decodeJSON(r, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "Dữ liệu không hợp lệ")
+		return
+	}
+	raw := append([]string{}, payload.Sessions...)
+	if payload.SessionString != "" {
+		raw = append(raw, payload.SessionString)
+	}
+	var lines []string
+	for _, item := range raw {
+		for _, line := range strings.Split(item, "\n") {
+			if line = strings.TrimSpace(line); line != "" {
+				lines = append(lines, line)
+			}
+		}
+	}
+	if len(lines) == 0 {
+		writeError(w, http.StatusBadRequest, "missing_session", "Chưa nhập session string")
+		return
+	}
+	if len(lines) > 500 {
+		writeError(w, http.StatusBadRequest, "too_many_sessions", "Tối đa 500 session mỗi lần")
+		return
+	}
+
+	ctx, cancel := s.workerCtx(r)
+	defer cancel()
+	baseName := strings.TrimSpace(payload.Name)
+	imported := make([]map[string]any, 0, len(lines))
+	failed := make([]map[string]any, 0)
+	for i, line := range lines {
+		sessionID := newSessionID()
+		state, err := s.worker.AddSession(ctx, line, sessionID)
+		if err != nil {
+			failed = append(failed, map[string]any{"index": i + 1, "error": err.Error()})
+			continue
+		}
+		name := baseName
+		if name != "" && len(lines) > 1 {
+			name = fmt.Sprintf("%s %d", baseName, i+1)
+		}
+		if name == "" {
+			name = state.Username
+		}
+		if name == "" {
+			name = fmt.Sprintf("Tài khoản %d", i+1)
+		}
+		account, err := s.db.CreateAccount(r.Context(), store.Account{
+			Name: name, Phone: state.Phone, Status: "online",
+			SessionID: state.Session, Username: state.Username, TGUserID: state.UserID,
+		})
+		if err != nil {
+			failed = append(failed, map[string]any{"index": i + 1, "error": err.Error()})
+			continue
+		}
+		imported = append(imported, map[string]any{
+			"accountId": account.ID, "sessionId": state.Session,
+			"username": state.Username, "userId": state.UserID,
+		})
+	}
+	s.db.Log(r.Context(), "info", "account", "Đã nhập session Telegram", map[string]any{
+		"imported": len(imported), "failed": len(failed),
+	})
+	status := http.StatusOK
+	if len(imported) == 0 {
+		status = http.StatusBadRequest
+	}
+	writeJSON(w, status, map[string]any{
+		"imported": imported,
+		"failed":   failed,
+		"total":    len(lines),
+	})
 }
 
 // handleLoginStart registers (or reuses) an account and asks the worker to

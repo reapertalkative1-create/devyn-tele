@@ -16,6 +16,13 @@ export async function renderAccounts(root) {
     "Thêm tài khoản",
   );
 
+  const importBtn = h(
+    "button",
+    { class: "btn-ghost", onclick: () => openImportDialog(refresh) },
+    h("span", { html: icon("plus", "size-4") }),
+    "Nhập session (SS)",
+  );
+
   const proxyBtn = h(
     "button",
     { class: "btn-ghost", onclick: () => openProxyCheckDialog() },
@@ -53,6 +60,7 @@ export async function renderAccounts(root) {
           h("button", { class: "btn-ghost", onclick: () => load() }, h("span", { html: icon("refresh", "size-4") }), "Làm mới"),
           apiBtn,
           proxyBtn,
+          importBtn,
           addBtn,
         ),
       ),
@@ -417,6 +425,112 @@ function paintProxyResult(box, result) {
       ),
       h("p", { class: `mt-2 text-[11px] ${text}` }, result.message),
       h("p", { class: "mt-1 font-mono text-[10px] text-ink-500" }, `đích: ${result.target}`),
+    ),
+  );
+}
+
+function openImportDialog(onDone) {
+  const nameInput = h("input", { class: "input", placeholder: "Tên gợi nhớ (tuỳ chọn)" });
+  const sessionArea = h("textarea", {
+    class: "input-mono min-h-40 resize-y leading-relaxed",
+    placeholder: "Dán mỗi dòng một session string...\n1BVtsOK4u...\n1BVtsOK5v...",
+    spellcheck: "false",
+    autocomplete: "off",
+  });
+  const errorBox = h("p", { class: "hidden text-[11px] text-danger-400" });
+  const resultBox = h("div", { class: "hidden" });
+
+  const body = h(
+    "div",
+    { class: "space-y-3" },
+    h(
+      "p",
+      { class: "text-[12px] text-mist-400" },
+      "Dán session string (StringSession của Telethon). Mỗi dòng một SS — mỗi SS được thêm thành một tài khoản/phiên riêng, đăng nhập song song.",
+    ),
+    field({ label: "Tên gợi nhớ (tuỳ chọn)", control: nameInput, hint: "Khi nhập nhiều SS, tên sẽ được đánh số tự động." }),
+    field({ label: "Session string", control: sessionArea }),
+    errorBox,
+    resultBox,
+  );
+
+  const submit = h("button", { class: "btn-primary" }, "Nhập session");
+
+  const dialog = modal({
+    title: "Nhập session Telegram (SS)",
+    size: "wide",
+    body,
+    footer: [h("button", { class: "btn-ghost", onclick: () => dialog.close() }, "Đóng"), submit],
+  });
+  sessionArea.focus();
+
+  const fail = (message) => {
+    errorBox.textContent = message;
+    errorBox.classList.remove("hidden");
+  };
+
+  submit.addEventListener("click", async () => {
+    errorBox.classList.add("hidden");
+    resultBox.classList.add("hidden");
+    const lines = sessionArea.value
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (!lines.length) return fail("Chưa nhập session string");
+    submit.disabled = true;
+    submit.replaceChildren(spinner("size-4"), "Đang nhập…");
+    try {
+      const result = await api.importSessions({
+        name: nameInput.value.trim(),
+        sessions: lines,
+      });
+      paintImportResult(resultBox, result);
+      resultBox.classList.remove("hidden");
+      const okCount = (result.imported || []).length;
+      if (okCount) {
+        toast(`Đã thêm ${okCount} tài khoản`, "success");
+        onDone?.();
+      }
+      if (!okCount) {
+        fail((result.failed?.[0]?.error) || "Không nhập được session nào");
+      }
+    } catch (error) {
+      fail(error.message);
+    } finally {
+      submit.disabled = false;
+      submit.replaceChildren("Nhập session");
+    }
+  });
+}
+
+function paintImportResult(box, result) {
+  const imported = result.imported || [];
+  const failed = result.failed || [];
+  box.replaceChildren(
+    h(
+      "div",
+      { class: "rounded-lg border border-ink-700 bg-ink-900/60 p-3 text-[11px]" },
+      h(
+        "p",
+        { class: "text-mist-300" },
+        `Thành công ${imported.length}/${result.total ?? imported.length + failed.length} · Lỗi ${failed.length}`,
+      ),
+      imported.length
+        ? h(
+            "ul",
+            { class: "mt-2 space-y-0.5 font-mono text-accent-300" },
+            ...imported.map((item) =>
+              h("li", {}, `✓ ${item.username ? "@" + item.username : "ID " + item.accountId}`),
+            ),
+          )
+        : null,
+      failed.length
+        ? h(
+            "ul",
+            { class: "mt-2 space-y-0.5 font-mono text-danger-400" },
+            ...failed.map((item) => h("li", {}, `✗ dòng ${item.index}: ${item.error}`)),
+          )
+        : null,
     ),
   );
 }
