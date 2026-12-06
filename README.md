@@ -65,9 +65,8 @@ stop.bat
 
 | Trang | Chức năng |
 | --- | --- |
-| Dashboard | Thống kê tài khoản/kênh/job, trạng thái kết nối Telegram, nhật ký gần đây |
+| Dashboard | Thống kê tài khoản/job, trạng thái kết nối Telegram, nhật ký gần đây |
 | Accounts | Đăng nhập Telegram bằng số điện thoại (gửi mã → mã/2FA), đăng xuất, xem trạng thái; kiểm tra proxy SOCKS5/HTTP đơn lẻ hoặc hàng loạt |
-| Channels | Thêm @username / link t.me / link mời, tự resolve qua worker, kiểm tra lại, xóa |
 | Jobs | Tạo tác vụ chuyển tiếp (tin mới nhất hoặc theo ID), theo dõi tiến trình từng nhóm đích, hủy giữa chừng |
 | Logs | Nhật ký hệ thống có lọc theo mức |
 | Settings | Chỉnh giới hạn vận hành (nghỉ giây, số tin/phút), xem thông tin môi trường |
@@ -150,7 +149,6 @@ backend-go/
   internal/jobs/        runner hàng đợi
   internal/ratelimit/   giãn cách + trần/phút
   internal/tgworker/    HTTP client tới worker
-  internal/peers/       parse tham chiếu kênh
   internal/proxycheck/  kiểm tra proxy SOCKS5/HTTP, bulk check, geo
   internal/integration/ test pipeline
 telegram-worker/

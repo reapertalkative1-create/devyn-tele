@@ -66,7 +66,7 @@ Frontend không có build step cho JS: sửa file là chạy. Chỉ CSS cần `b
 
 ## Kiểm thử
 
-- Go: `internal/api` (HTTP qua cookiejar), `internal/integration` (pipeline thật ↔ fake worker), `internal/store`, `internal/config`, `internal/auth`, `internal/peers`, `internal/ratelimit`, `internal/proxycheck` (SOCKS5/HTTP server giả trong test, parse list, geo, strength).
+- Go: `internal/api` (HTTP qua cookiejar), `internal/integration` (pipeline thật ↔ fake worker), `internal/store`, `internal/config`, `internal/auth`, `internal/ratelimit`, `internal/proxycheck` (SOCKS5/HTTP server giả trong test, parse list, geo, strength).
 - Python: `tests/test_api.py`, `tests/test_peers.py`, `tests/test_integration_tcp.py`.
 - Playwright: `tests/e2e/app.spec.js`, harness `tests/e2e/serve.mjs` (fake worker token `e2e-worker-token`, admin `e2e` / `e2e-password-123`, port `DEVYN_E2E_PORT` mặc định 8099).
 

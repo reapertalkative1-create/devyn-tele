@@ -4,7 +4,7 @@ import { card, statTile, statusBadge, emptyState, skeleton, spinner } from "../c
 import { state, addTeardown } from "../store.js";
 
 export async function renderDashboard(root) {
-  const statsBox = h("div", { class: "grid gap-3 sm:grid-cols-2 xl:grid-cols-4" }, skeleton(1), skeleton(1), skeleton(1), skeleton(1));
+  const statsBox = h("div", { class: "grid gap-3 sm:grid-cols-2 xl:grid-cols-3" }, skeleton(1), skeleton(1), skeleton(1));
   const workerBox = h("div", { class: "space-y-2" }, skeleton(2));
   const logsBox = h("div", { class: "space-y-2" }, skeleton(3));
   const actionsBox = h("div", { class: "grid gap-2 sm:grid-cols-2" });
@@ -20,7 +20,7 @@ export async function renderDashboard(root) {
           "div",
           {},
           h("h2", { class: "text-[15px] font-semibold tracking-tight text-mist-100" }, "Tổng quan vận hành"),
-          h("p", { class: "mt-0.5 text-[12px] text-mist-400" }, "Theo dõi tài khoản, kênh và tác vụ chuyển tiếp."),
+          h("p", { class: "mt-0.5 text-[12px] text-mist-400" }, "Theo dõi tài khoản và tác vụ chuyển tiếp."),
         ),
         h(
           "div",
@@ -46,7 +46,6 @@ export async function renderDashboard(root) {
 
   const paintActions = () => {
     actionsBox.replaceChildren(
-      quickLink("Thêm kênh", "channels", "channels"),
       quickLink("Quản lý tài khoản", "accounts", "accounts"),
       quickLink("Xem tác vụ", "jobs", "jobs"),
       quickLink("Cấu hình", "settings", "settings"),
@@ -70,7 +69,6 @@ export async function renderDashboard(root) {
   const paintStats = (stats, activeJob) => {
     statsBox.replaceChildren(
       statTile({ label: "Tài khoản", value: stats.accounts ?? 0, hint: "Đã liên kết Telegram", icon: "accounts" }),
-      statTile({ label: "Kênh / nhóm", value: stats.channels ?? 0, hint: "Mục tiêu đã lưu", icon: "channels" }),
       statTile({
         label: "Tác vụ",
         value: stats.jobs ?? 0,
@@ -92,7 +90,7 @@ export async function renderDashboard(root) {
     state.cachedLogs = logs;
     if (!logs.length) {
       logsBox.replaceChildren(
-        emptyState({ title: "Chưa có hoạt động", description: "Nhật ký sẽ xuất hiện khi bạn thêm kênh hoặc chạy tác vụ." }),
+        emptyState({ title: "Chưa có hoạt động", description: "Nhật ký sẽ xuất hiện khi bạn chạy tác vụ." }),
       );
       return;
     }

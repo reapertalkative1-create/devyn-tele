@@ -59,35 +59,15 @@ test.describe("Tổng quan", () => {
 
   test("hiển thị thẻ thống kê và trạng thái worker", async ({ page }) => {
     const main = page.getByRole("main");
-    await expect(main.getByText("Kênh / nhóm", { exact: true })).toBeVisible();
+    await expect(main.getByText("Hoàn tất", { exact: true })).toBeVisible();
     await expect(main.getByText("Trạng thái Telegram")).toBeVisible();
     await expect(main.getByText("devyn_e2e")).toBeVisible({ timeout: 10_000 });
   });
 
   test("điều hướng tới mọi mục", async ({ page, isMobile }) => {
-    for (const label of ["Tài khoản", "Kênh", "Tác vụ", "Nhật ký", "Cấu hình", "Tổng quan"]) {
+    for (const label of ["Tài khoản", "Tác vụ", "Nhật ký", "Cấu hình", "Tổng quan"]) {
       await nav(page, label, isMobile);
     }
-  });
-});
-
-test.describe("Channels", () => {
-  test.beforeEach(async ({ page }) => login(page));
-
-  test("thêm kênh qua worker và xóa", async ({ page, isMobile }) => {
-    await nav(page, "Kênh", isMobile);
-    await page.getByRole("button", { name: "Thêm kênh" }).first().click();
-    const dialog = page.getByRole("dialog");
-    await expect(dialog).toBeVisible();
-    await dialog.getByPlaceholder("@kenh_dich hoặc https://t.me/+AbCdEfGh").fill("@e2e_channel");
-    await dialog.getByRole("button", { name: "Thêm kênh" }).click();
-
-    await expect(page.getByText("Kênh @e2e_channel", { exact: true })).toBeVisible();
-    await expect(page.getByText("4.321")).toBeVisible();
-
-    page.once("dialog", (d) => d.accept());
-    await page.getByTitle("Xóa").first().click();
-    await expect(page.getByText("Chưa có kênh nào")).toBeVisible();
   });
 });
 

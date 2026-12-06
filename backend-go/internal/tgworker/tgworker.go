@@ -72,15 +72,6 @@ type AuthState struct {
 	Error    string `json:"lastError"`
 }
 
-type Peer struct {
-	ID          int64  `json:"id"`
-	Title       string `json:"title"`
-	Username    string `json:"username"`
-	Kind        string `json:"kind"`
-	MemberCount int64  `json:"memberCount"`
-	Joined      bool   `json:"joined"`
-}
-
 type ForwardRequest struct {
 	JobID      string   `json:"jobId"`
 	SessionID  string   `json:"sessionId"`
@@ -208,13 +199,6 @@ func (c *Client) Password(ctx context.Context, password, sessionID string) (Auth
 // Logout drops the worker session.
 func (c *Client) Logout(ctx context.Context) error {
 	return c.do(ctx, http.MethodPost, "/auth/logout", map[string]any{}, nil)
-}
-
-// Resolve inspects a channel/group reference.
-func (c *Client) Resolve(ctx context.Context, ref string) (Peer, error) {
-	var p Peer
-	err := c.do(ctx, http.MethodPost, "/peers/resolve", map[string]any{"ref": ref}, &p)
-	return p, err
 }
 
 // StartForward asks the worker to start a forward job in the background.

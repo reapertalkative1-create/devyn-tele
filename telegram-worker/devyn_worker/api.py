@@ -106,11 +106,6 @@ def create_app(settings: Settings, service: TelegramService) -> web.Application:
         await service.logout()
         return _json({"ok": True})
 
-    async def resolve(request: web.Request) -> web.Response:
-        data = await _body(request)
-        peer = await service.resolve(str(data.get("ref", "")))
-        return _json(peer.to_json())
-
     async def start_forward(request: web.Request) -> web.Response:
         data = await _body(request)
         targets = [str(t) for t in (data.get("targets") or []) if str(t).strip()]
@@ -153,7 +148,6 @@ def create_app(settings: Settings, service: TelegramService) -> web.Application:
     app.router.add_post("/auth/sign-in", sign_in)
     app.router.add_post("/auth/password", password)
     app.router.add_post("/auth/logout", logout)
-    app.router.add_post("/peers/resolve", resolve)
     app.router.add_post("/forward", start_forward)
     app.router.add_get("/forward/{jobId}", forward_status)
     app.router.add_delete("/forward/{jobId}", cancel_forward)

@@ -54,7 +54,7 @@ export async function renderLogs(root) {
           "div",
           {},
           h("h2", { class: "text-[15px] font-semibold tracking-tight text-mist-100" }, "Nhật ký hệ thống"),
-          h("p", { class: "mt-0.5 text-[12px] text-mist-400" }, "Sự kiện xác thực, tác vụ và kênh."),
+          h("p", { class: "mt-0.5 text-[12px] text-mist-400" }, "Sự kiện xác thực và tác vụ."),
         ),
         h("button", { class: "btn-ghost", onclick: () => load() }, h("span", { html: icon("refresh", "size-4") }), "Làm mới"),
       ),

@@ -54,12 +54,6 @@ func (f *fakeWorker) handler() http.Handler {
 		}
 		writeJSON(w, 200, map[string]any{"ok": true, "configured": true, "connected": true, "authorized": true, "username": "devyn"})
 	})
-	mux.HandleFunc("POST /peers/resolve", func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		ref, _ := body["ref"].(string)
-		writeJSON(w, 200, map[string]any{"id": 7, "title": "Kênh " + ref, "username": strings.TrimPrefix(ref, "@"), "kind": "channel", "memberCount": 1234})
-	})
 	mux.HandleFunc("POST /forward", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
@@ -213,19 +207,6 @@ func TestFullJobPipeline(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-
-	status, body := s.json(t, http.MethodPost, "/api/channels", map[string]any{
-		"name": "IT", "ref": "@itviet", "kind": "group",
-	})
-	if status != 200 {
-		t.Fatalf("channel create = %d %v", status, body)
-	}
-	if body["status"] != "resolved" {
-		t.Fatalf("channel should be resolved by worker, got %v", body["status"])
-	}
-	if body["memberCount"].(float64) != 1234 {
-		t.Fatalf("memberCount = %v", body["memberCount"])
 	}
 
 	status, jobBody := s.json(t, http.MethodPost, "/api/jobs", map[string]any{

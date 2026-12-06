@@ -84,26 +84,6 @@ class AuthState:
 
 
 @dataclass(slots=True)
-class PeerInfo:
-    id: int = 0
-    title: str = ""
-    username: str = ""
-    kind: str = "group"
-    member_count: int = 0
-    joined: bool = False
-
-    def to_json(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "title": self.title,
-            "username": self.username,
-            "kind": self.kind,
-            "memberCount": self.member_count,
-            "joined": self.joined,
-        }
-
-
-@dataclass(slots=True)
 class TargetOutcome:
     target: str
     status: str = "pending"
@@ -157,7 +137,6 @@ class TelegramService(Protocol):
     async def sign_in(self, code: str, session_id: str) -> AuthState: ...
     async def password(self, password: str, session_id: str) -> AuthState: ...
     async def logout(self) -> None: ...
-    async def resolve(self, ref: str) -> PeerInfo: ...
     async def start_forward(self, job: ForwardJob) -> ForwardJob: ...
     def forward_status(self, job_id: str) -> ForwardJob: ...
     async def cancel_forward(self, job_id: str) -> bool: ...
@@ -332,18 +311,6 @@ class TelethonService:
             self._auth = AuthState()
 
     # -- peers -----------------------------------------------------------
-    async def resolve(self, ref: str) -> PeerInfo:
-        try:
-            parsed = parse_ref(ref)
-        except ValueError as exc:
-            raise BadRequest(str(exc)) from exc
-        client = await self._ensure_client()
-        try:
-            entity = await self._entity(client, parsed)
-            return _peer_info(entity, parsed)
-        except Exception as exc:
-            raise _translate(exc) from exc
-
     async def _entity(self, client: Any, parsed: PeerRef) -> Any:
         if parsed.is_invite:
             from telethon.tl.functions.messages import CheckChatInviteRequest
@@ -497,23 +464,3 @@ async def _forward(client: Any, source: Any, target: Any, messages: list[Any], j
     if sent == 0:
         raise TelegramUnavailable("Không chuyển tiếp được tin nhắn nào")
     return sent
-
-
-def _peer_info(entity: Any, parsed: PeerRef) -> PeerInfo:
-    kind = "group"
-    name = type(entity).__name__
-    if name in {"Channel", "Chat"}:
-        if getattr(entity, "broadcast", False):
-            kind = "channel"
-        elif getattr(entity, "megagroup", False):
-            kind = "group"
-        else:
-            kind = "invite" if parsed.is_invite else "group"
-    return PeerInfo(
-        id=int(getattr(entity, "id", 0) or 0),
-        title=getattr(entity, "title", "") or getattr(entity, "username", "") or parsed.raw,
-        username=getattr(entity, "username", "") or parsed.username,
-        kind=kind,
-        member_count=int(getattr(entity, "participants_count", 0) or 0),
-        joined=not getattr(entity, "left", False),
-    )

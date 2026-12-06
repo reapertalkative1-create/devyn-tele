@@ -117,7 +117,7 @@ func TestHealthIsPublic(t *testing.T) {
 
 func TestProtectedRoutesNeedSession(t *testing.T) {
 	srv, _ := newServer(t, "http://127.0.0.1:1")
-	for _, path := range []string{"/api/overview", "/api/accounts", "/api/channels", "/api/jobs", "/api/logs", "/api/settings"} {
+	for _, path := range []string{"/api/overview", "/api/accounts", "/api/jobs", "/api/logs", "/api/settings"} {
 		resp, err := http.Get(srv.URL + path)
 		if err != nil {
 			t.Fatal(err)
@@ -140,48 +140,6 @@ func TestLoginRejectsBadPassword(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("status = %d", resp.StatusCode)
-	}
-}
-
-func TestChannelCRUDWithoutWorker(t *testing.T) {
-	srv, _ := newServer(t, "http://127.0.0.1:1")
-	client := login(t, srv.URL)
-
-	status, body := doJSON(t, client, http.MethodPost, srv.URL+"/api/channels",
-		map[string]any{"name": "IT", "ref": "@itviet", "kind": "group"})
-	if status != http.StatusOK {
-		t.Fatalf("create status = %d body=%v", status, body)
-	}
-	id := int64(body["id"].(float64))
-
-	status, body = doJSON(t, client, http.MethodGet, srv.URL+"/api/channels", nil)
-	if status != http.StatusOK {
-		t.Fatalf("list status = %d", status)
-	}
-	channels := body["channels"].([]any)
-	if len(channels) != 1 {
-		t.Fatalf("channels = %v", channels)
-	}
-
-	status, _ = doJSON(t, client, http.MethodDelete, srv.URL+"/api/channels/"+itoa(id), nil)
-	if status != http.StatusOK {
-		t.Fatalf("delete status = %d", status)
-	}
-	status, _ = doJSON(t, client, http.MethodDelete, srv.URL+"/api/channels/"+itoa(id), nil)
-	if status != http.StatusNotFound {
-		t.Fatalf("second delete status = %d", status)
-	}
-}
-
-func TestDuplicateChannelRef(t *testing.T) {
-	srv, _ := newServer(t, "http://127.0.0.1:1")
-	client := login(t, srv.URL)
-	payload := map[string]any{"name": "A", "ref": "@dup"}
-	if status, body := doJSON(t, client, http.MethodPost, srv.URL+"/api/channels", payload); status != http.StatusOK {
-		t.Fatalf("first create = %d %v", status, body)
-	}
-	if status, _ := doJSON(t, client, http.MethodPost, srv.URL+"/api/channels", payload); status != http.StatusConflict {
-		t.Fatalf("duplicate create = %d, want 409", status)
 	}
 }
 

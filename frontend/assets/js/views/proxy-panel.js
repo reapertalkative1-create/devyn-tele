@@ -64,7 +64,7 @@ export function createProxyPanel() {
   const exportRegion = h(
     "button",
     { class: "btn-ghost", onclick: () => exportByRegion() },
-    h("span", { html: icon("channels", "size-4") }),
+    h("span", { html: icon("globe", "size-4") }),
     "Xuất theo khu vực",
   );
   const exportDead = h(

@@ -40,11 +40,6 @@ const workerServer = createServer((req, res) => {
         ok: true, configured: true, connected: true, authorized: true,
         username: "devyn_e2e", userId: 7, lastError: "",
       });
-    if (url.pathname === "/peers/resolve")
-      return send(200, {
-        id: 42, title: `Kênh ${body.ref}`, username: String(body.ref).replace(/^@/, ""),
-        kind: "channel", memberCount: 4321, joined: true,
-      });
     if (url.pathname === "/forward" && req.method === "POST") {
       const id = body.jobId;
       const job = {

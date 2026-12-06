@@ -68,11 +68,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/proxies/parse", s.withUser(s.handleParseProxies))
 	mux.HandleFunc("POST /api/proxies/check", s.withUser(s.handleCheckProxies))
 
-	mux.HandleFunc("GET /api/channels", s.withUser(s.handleListChannels))
-	mux.HandleFunc("POST /api/channels", s.withUser(s.handleCreateChannel))
-	mux.HandleFunc("DELETE /api/channels/{id}", s.withUser(s.handleDeleteChannel))
-	mux.HandleFunc("POST /api/channels/{id}/check", s.withUser(s.handleCheckChannel))
-
 	mux.HandleFunc("GET /api/jobs", s.withUser(s.handleListJobs))
 	mux.HandleFunc("POST /api/jobs", s.withUser(s.handleCreateJob))
 	mux.HandleFunc("GET /api/jobs/{id}", s.withUser(s.handleGetJob))

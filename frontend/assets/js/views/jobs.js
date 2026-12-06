@@ -5,7 +5,6 @@ import { addTeardown } from "../store.js";
 
 const state = {
   jobs: [],
-  channels: [],
   accounts: [],
   activeJob: 0,
   poll: 0,
@@ -46,14 +45,9 @@ export async function renderJobs(root) {
 
   const load = async () => {
     try {
-      const [jobs, channels, accounts] = await Promise.all([
-        api.jobs(60),
-        api.channels().catch(() => ({ channels: [] })),
-        api.accounts().catch(() => ({ accounts: [] })),
-      ]);
+      const [jobs, accounts] = await Promise.all([api.jobs(60), api.accounts().catch(() => ({ accounts: [] }))]);
       state.jobs = jobs.jobs || [];
       state.activeJob = jobs.activeJob || 0;
-      state.channels = channels.channels || [];
       state.accounts = accounts.accounts || [];
       paint();
     } catch (error) {
@@ -66,7 +60,7 @@ export async function renderJobs(root) {
       listBox.replaceChildren(
         emptyState({
           title: "Chưa có tác vụ",
-          description: "Tạo tác vụ để chuyển tin từ kênh nguồn tới các nhóm đã lưu.",
+          description: "Tạo tác vụ để chuyển tin từ nguồn tới các nhóm đích.",
           action: h("button", { class: "btn-primary mt-2", onclick: () => openComposeDialog(load) }, "Tạo tác vụ"),
           iconName: "jobs",
         }),
@@ -205,25 +199,6 @@ function openComposeDialog(onDone) {
     placeholder: "Mỗi dòng một nhóm: @group1\nt.me/group2",
   });
 
-  const channelChips = h("div", { class: "flex flex-wrap gap-1.5" });
-  for (const channel of state.channels.slice(0, 12)) {
-    channelChips.append(
-      h(
-        "button",
-        {
-          type: "button",
-          class: "chip border-ink-700 bg-ink-800 text-mist-300 hover:border-accent-600/50 hover:text-accent-300",
-          onclick: () => {
-            const current = targetArea.value.trim();
-            if (current.split(/\n/).includes(channel.ref)) return;
-            targetArea.value = [current, channel.ref].filter(Boolean).join("\n");
-          },
-        },
-        channel.ref,
-      ),
-    );
-  }
-
   const modeLast = h("button", { type: "button", class: "btn-primary" }, "Tin mới nhất");
   const modeIds = h("button", { type: "button", class: "btn-ghost" }, "Theo ID");
   const lastInput = h("input", { class: "input w-24", type: "number", min: "1", max: "100", value: "1" });
@@ -252,8 +227,7 @@ function openComposeDialog(onDone) {
     { class: "space-y-3" },
     state.accounts.length ? field({ label: "Tài khoản", control: accountSelect }) : h("p", { class: "rounded-lg border border-warn-400/30 bg-warn-400/5 px-3 py-2 text-[11px] text-warn-400" }, "Chưa có tài khoản. Hãy đăng nhập Telegram trước."),
     field({ label: "Nguồn", control: sourceInput }),
-    field({ label: "Nhóm đích", control: targetArea, hint: "Mỗi dòng một nhóm. Bấm chip bên dưới để thêm nhanh." }),
-    channelChips,
+    field({ label: "Nhóm đích", control: targetArea, hint: "Mỗi dòng một nhóm, ví dụ @group1 hoặc t.me/group2." }),
     h("div", { class: "flex gap-2" }, modeLast, modeIds),
     lastPanel,
     idsPanel,

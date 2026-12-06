@@ -38,18 +38,6 @@ CREATE TABLE IF NOT EXISTS accounts (
     updated_at  INTEGER NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS channels (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    name         TEXT NOT NULL,
-    ref          TEXT NOT NULL UNIQUE,
-    kind         TEXT NOT NULL DEFAULT 'group',
-    note         TEXT NOT NULL DEFAULT '',
-    status       TEXT NOT NULL DEFAULT 'unknown',
-    member_count INTEGER NOT NULL DEFAULT 0,
-    created_at   INTEGER NOT NULL,
-    checked_at   INTEGER NOT NULL DEFAULT 0
-);
-
 CREATE TABLE IF NOT EXISTS jobs (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     account_id    INTEGER NOT NULL DEFAULT 0,
@@ -143,6 +131,10 @@ func (d *DB) migrate() error {
 		if _, err := d.sql.Exec(col.ddl); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 			return fmt.Errorf("migrate %s: %w", col.name, err)
 		}
+	}
+	// The saved-channels feature is gone; drop its table from older databases.
+	if _, err := d.sql.Exec(`DROP TABLE IF EXISTS channels`); err != nil {
+		return fmt.Errorf("drop channels: %w", err)
 	}
 	return nil
 }
@@ -255,82 +247,6 @@ func (d *DB) UpdateAccountAuth(ctx context.Context, id int64, sessionID, status,
 
 func (d *DB) DeleteAccount(ctx context.Context, id int64) error {
 	res, err := d.sql.ExecContext(ctx, `DELETE FROM accounts WHERE id = ?`, id)
-	if err != nil {
-		return err
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
-type Channel struct {
-	ID          int64  `json:"id"`
-	Name        string `json:"name"`
-	Ref         string `json:"ref"`
-	Kind        string `json:"kind"`
-	Note        string `json:"note"`
-	Status      string `json:"status"`
-	MemberCount int64  `json:"memberCount"`
-	CreatedAt   int64  `json:"createdAt"`
-	CheckedAt   int64  `json:"checkedAt"`
-}
-
-func (d *DB) CreateChannel(ctx context.Context, c Channel) (Channel, error) {
-	now := time.Now().Unix()
-	checkedAt := int64(0)
-	if c.Status != "" && c.Status != "unknown" {
-		checkedAt = now
-	}
-	res, err := d.sql.ExecContext(ctx,
-		`INSERT INTO channels(name, ref, kind, note, status, member_count, created_at, checked_at) VALUES(?,?,?,?,?,?,?,?)`,
-		c.Name, c.Ref, c.Kind, c.Note, c.Status, c.MemberCount, now, checkedAt)
-	if err != nil {
-		return Channel{}, err
-	}
-	c.ID, err = res.LastInsertId()
-	c.CreatedAt = now
-	c.CheckedAt = checkedAt
-	return c, err
-}
-
-func (d *DB) ListChannels(ctx context.Context) ([]Channel, error) {
-	rows, err := d.sql.QueryContext(ctx,
-		`SELECT id, name, ref, kind, note, status, member_count, created_at, checked_at
-		 FROM channels ORDER BY id DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]Channel, 0, 16)
-	for rows.Next() {
-		var c Channel
-		if err := rows.Scan(&c.ID, &c.Name, &c.Ref, &c.Kind, &c.Note, &c.Status,
-			&c.MemberCount, &c.CreatedAt, &c.CheckedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
-}
-
-func (d *DB) UpdateChannelCheck(ctx context.Context, id int64, name, kind, status string, members int64) error {
-	res, err := d.sql.ExecContext(ctx,
-		`UPDATE channels SET name = ?, kind = ?, status = ?, member_count = ?, checked_at = ? WHERE id = ?`,
-		name, kind, status, members, time.Now().Unix(), id)
-	if err != nil {
-		return err
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
-func (d *DB) DeleteChannel(ctx context.Context, id int64) error {
-	res, err := d.sql.ExecContext(ctx, `DELETE FROM channels WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}
@@ -583,7 +499,6 @@ func (d *DB) ListLogs(ctx context.Context, limit int) ([]LogEntry, error) {
 
 type Stats struct {
 	Accounts int64 `json:"accounts"`
-	Channels int64 `json:"channels"`
 	Jobs     int64 `json:"jobs"`
 	Running  int64 `json:"running"`
 	Pending  int64 `json:"pending"`
@@ -598,7 +513,6 @@ func (d *DB) Stats(ctx context.Context) (Stats, error) {
 		sql string
 	}{
 		{&s.Accounts, `SELECT COUNT(*) FROM accounts`},
-		{&s.Channels, `SELECT COUNT(*) FROM channels`},
 		{&s.Jobs, `SELECT COUNT(*) FROM jobs`},
 		{&s.Running, `SELECT COUNT(*) FROM jobs WHERE status = 'running'`},
 		{&s.Pending, `SELECT COUNT(*) FROM jobs WHERE status = 'pending'`},

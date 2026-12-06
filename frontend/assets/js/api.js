@@ -73,11 +73,6 @@ export const api = {
   checkProxies: (proxies, concurrency = 12) =>
     request("POST", "/api/proxies/check", { proxies, concurrency }),
 
-  channels: () => request("GET", "/api/channels"),
-  addChannel: (payload) => request("POST", "/api/channels", payload),
-  deleteChannel: (id) => request("DELETE", `/api/channels/${id}`),
-  checkChannel: (id) => request("POST", `/api/channels/${id}/check`, {}),
-
   jobs: (limit = 50) => request("GET", `/api/jobs?limit=${limit}`),
   job: (id) => request("GET", `/api/jobs/${id}`),
   createJob: (payload) => request("POST", "/api/jobs", payload),

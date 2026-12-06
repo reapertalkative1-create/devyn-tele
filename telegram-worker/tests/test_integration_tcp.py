@@ -9,7 +9,7 @@ from aiohttp import ClientSession
 
 from devyn_worker.api import create_app
 from devyn_worker.config import Settings
-from devyn_worker.telegram import AuthState, ForwardJob, PeerInfo
+from devyn_worker.telegram import AuthState, ForwardJob
 
 
 class FakeService:
@@ -28,9 +28,6 @@ class FakeService:
 
     async def logout(self) -> None:
         return None
-
-    async def resolve(self, ref: str) -> PeerInfo:
-        return PeerInfo(id=1, title="T", username="t", kind="group", member_count=3)
 
     async def start_forward(self, job: ForwardJob) -> ForwardJob:
         job.status = "completed"

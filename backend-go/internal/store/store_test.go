@@ -52,55 +52,6 @@ func TestAccountCRUD(t *testing.T) {
 	}
 }
 
-func TestChannelUniqueness(t *testing.T) {
-	db := newDB(t)
-	ctx := context.Background()
-
-	if _, err := db.CreateChannel(ctx, store.Channel{Name: "IT", Ref: "@itviet", Kind: "group"}); err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	if _, err := db.CreateChannel(ctx, store.Channel{Name: "Dup", Ref: "@itviet", Kind: "group"}); err == nil {
-		t.Fatal("expected unique violation")
-	}
-}
-
-func TestCreateChannelPersistsResolvedFields(t *testing.T) {
-	db := newDB(t)
-	ctx := context.Background()
-
-	created, err := db.CreateChannel(ctx, store.Channel{
-		Name: "IT Việt", Ref: "@itviet", Kind: "channel", Status: "resolved", MemberCount: 4321,
-	})
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	if created.MemberCount != 4321 {
-		t.Fatalf("returned memberCount = %d, want 4321", created.MemberCount)
-	}
-	if created.CheckedAt == 0 {
-		t.Fatal("resolved channel should record checked_at")
-	}
-
-	list, err := db.ListChannels(ctx)
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	if len(list) != 1 {
-		t.Fatalf("channels = %d, want 1", len(list))
-	}
-	if list[0].MemberCount != 4321 || list[0].Status != "resolved" || list[0].Kind != "channel" {
-		t.Fatalf("persisted channel = %+v", list[0])
-	}
-
-	unknown, err := db.CreateChannel(ctx, store.Channel{Name: "Raw", Ref: "@raw", Kind: "group"})
-	if err != nil {
-		t.Fatalf("create unknown: %v", err)
-	}
-	if unknown.CheckedAt != 0 {
-		t.Fatalf("unresolved channel checked_at = %d, want 0", unknown.CheckedAt)
-	}
-}
-
 func TestJobLifecycle(t *testing.T) {
 	db := newDB(t)
 	ctx := context.Background()
@@ -229,7 +180,7 @@ func TestPersistenceAcrossReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, err := db.CreateChannel(ctx, store.Channel{Name: "A", Ref: "@a"}); err != nil {
+	if _, err := db.CreateAccount(ctx, store.Account{Name: "A", Phone: "+84900000001"}); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
@@ -239,9 +190,9 @@ func TestPersistenceAcrossReopen(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 	defer again.Close()
-	channels, err := again.ListChannels(ctx)
-	if err != nil || len(channels) != 1 {
-		t.Fatalf("channels after reopen = %v, %v", channels, err)
+	accounts, err := again.ListAccounts(ctx)
+	if err != nil || len(accounts) != 1 {
+		t.Fatalf("accounts after reopen = %v, %v", accounts, err)
 	}
 	_ = time.Now()
 }

@@ -8,7 +8,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from devyn_worker.api import create_app
 from devyn_worker.config import Settings
 from devyn_worker.errors import FloodWait
-from devyn_worker.telegram import AuthState, ForwardJob, PeerInfo
+from devyn_worker.telegram import AuthState, ForwardJob
 
 
 class FakeService:
@@ -33,9 +33,6 @@ class FakeService:
 
     async def logout(self) -> None:
         self.logged_out = True
-
-    async def resolve(self, ref: str) -> PeerInfo:
-        return PeerInfo(id=7, title=f"Title {ref}", username=ref.lstrip("@"), kind="channel", member_count=10)
 
     async def start_forward(self, job: ForwardJob) -> ForwardJob:
         job.status = "completed"
@@ -107,12 +104,8 @@ async def test_flood_wait_maps_to_429(client: TestClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_resolve_and_forward(client: TestClient) -> None:
+async def test_forward_lifecycle(client: TestClient) -> None:
     headers = {"Authorization": "Bearer secret"}
-    resolved = await client.post("/peers/resolve", json={"ref": "@abc"}, headers=headers)
-    assert resolved.status == 200
-    assert (await resolved.json())["username"] == "abc"
-
     started = await client.post(
         "/forward",
         json={"jobId": "devyn-1", "source": "@src", "targets": ["@a", "@b"], "fetchLast": 2},
