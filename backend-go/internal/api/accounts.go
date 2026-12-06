@@ -193,6 +193,9 @@ func (s *Server) handleCheckAccountProxy(w http.ResponseWriter, r *http.Request,
 		timeout = s.cfg.WorkerTimeout
 	}
 	result := proxycheck.Check(r.Context(), cfg, payload.Target, timeout)
+	if result.OK && s.checker != nil && s.checker.Geo != nil {
+		result.Geo = s.checker.Geo.Lookup(r.Context(), cfg.Host)
+	}
 
 	if account.ID > 0 {
 		status := "offline"

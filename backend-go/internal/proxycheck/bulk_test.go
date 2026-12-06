@@ -2,8 +2,13 @@ package proxycheck_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -174,6 +179,99 @@ func TestGeoSkipsPrivate(t *testing.T) {
 		if info == nil || info.CountryCode != "LO" {
 			t.Fatalf("%s geo = %+v", host, info)
 		}
+	}
+}
+
+func TestLookupManyResolvesInOneBatchRequest(t *testing.T) {
+	var calls atomic.Int32
+	var queried atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var body []struct {
+			Query string `json:"query"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode body: %v", err)
+			return
+		}
+		queried.Add(int32(len(body)))
+		w.Header().Set("Content-Type", "application/json")
+		rows := make([]map[string]any, 0, len(body))
+		for _, item := range body {
+			rows = append(rows, map[string]any{
+				"status": "success", "country": "Japan", "countryCode": "JP",
+				"city": "Tokyo", "isp": "Example", "query": item.Query,
+			})
+		}
+		_ = json.NewEncoder(w).Encode(rows)
+	}))
+	t.Cleanup(server.Close)
+
+	geo := proxycheck.NewGeoClient()
+	geo.BatchEndpoint = server.URL
+
+	hosts := []string{"1.1.1.1", "2.2.2.2", "1.1.1.1", "10.0.0.5"}
+	found := geo.LookupMany(context.Background(), hosts)
+
+	if calls.Load() != 1 {
+		t.Fatalf("requests = %d, want 1 batch call", calls.Load())
+	}
+	if queried.Load() != 2 {
+		t.Fatalf("queried = %d, want 2 unique public IPs", queried.Load())
+	}
+	for _, host := range []string{"1.1.1.1", "2.2.2.2"} {
+		if info := found[host]; info == nil || info.CountryCode != "JP" || info.Flag == "" {
+			t.Fatalf("%s geo = %+v", host, info)
+		}
+	}
+	if info := found["10.0.0.5"]; info == nil || info.CountryCode != "LO" {
+		t.Fatalf("private geo = %+v", info)
+	}
+
+	// The cache makes a second pass free.
+	if again := geo.LookupMany(context.Background(), hosts[:2]); len(again) != 2 {
+		t.Fatalf("cached lookup = %v", again)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("cached lookup hit the provider: %d calls", calls.Load())
+	}
+}
+
+func TestLookupManyCapsChunkAt100(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var body []struct {
+			Query string `json:"query"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if len(body) > 100 {
+			t.Errorf("chunk too large: %d", len(body))
+		}
+		rows := make([]map[string]any, 0, len(body))
+		for _, item := range body {
+			rows = append(rows, map[string]any{
+				"status": "success", "country": "Vietnam", "countryCode": "VN", "query": item.Query,
+			})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(rows)
+	}))
+	t.Cleanup(server.Close)
+
+	geo := proxycheck.NewGeoClient()
+	geo.BatchEndpoint = server.URL
+
+	hosts := make([]string, 250)
+	for i := range hosts {
+		hosts[i] = fmt.Sprintf("8.8.%d.%d", i/250, i%250)
+	}
+	found := geo.LookupMany(context.Background(), hosts)
+	if len(found) != 250 {
+		t.Fatalf("resolved = %d, want 250", len(found))
+	}
+	if calls.Load() != 3 {
+		t.Fatalf("calls = %d, want 3 chunks", calls.Load())
 	}
 }
 

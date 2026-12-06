@@ -63,7 +63,7 @@ func (s *Server) handleCheckProxies(w http.ResponseWriter, r *http.Request, _ st
 	}
 
 	started := time.Now()
-	results := proxycheck.CheckMany(r.Context(), s.checker, values, payload.Concurrency)
+	results := proxycheck.CheckBatch(r.Context(), s.checker, values, payload.Concurrency)
 
 	type row struct {
 		Proxy    string            `json:"proxy"`

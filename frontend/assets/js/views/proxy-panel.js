@@ -61,6 +61,12 @@ export function createProxyPanel() {
     h("span", { html: icon("check", "size-4") }),
     "Xuất proxy sống",
   );
+  const exportRegion = h(
+    "button",
+    { class: "btn-ghost", onclick: () => exportByRegion() },
+    h("span", { html: icon("channels", "size-4") }),
+    "Xuất theo khu vực",
+  );
   const exportDead = h(
     "button",
     { class: "btn-ghost", onclick: () => exportList("dead") },
@@ -160,6 +166,7 @@ export function createProxyPanel() {
         importBtn,
         exportAlive,
         exportDead,
+        exportRegion,
         fileInput,
       ),
       h(
@@ -351,18 +358,48 @@ export function createProxyPanel() {
       toast(wantAlive ? "Chưa có proxy sống để xuất" : "Chưa có proxy die để xuất", "warn");
       return;
     }
-    const content = rows.map((row) => row.url).join("\n") + "\n";
-    const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+    download(
+      rows.map((row) => row.url),
+      `devyn-proxies-${wantAlive ? "alive" : "dead"}-${stamp()}.txt`,
+    );
+    toast(`Đã xuất ${rows.length} proxy ${wantAlive ? "sống" : "die"}`, "success");
+  };
+
+  const exportByRegion = () => {
+    const alive = state.rows.filter((row) => row.strength !== "dead" && row.strength !== "pending");
+    const groups = new Map();
+    for (const row of alive) {
+      const geo = row.result?.geo;
+      const code = geo?.countryCode || "??";
+      const label = geo?.country || "Không rõ khu vực";
+      if (!groups.has(code)) groups.set(code, { label, flag: geo?.flag || "🌐", rows: [] });
+      groups.get(code).rows.push(row);
+    }
+    if (!groups.size) {
+      toast("Chưa có proxy sống để xuất theo khu vực", "warn");
+      return;
+    }
+    const ordered = [...groups.entries()].sort((a, b) => b[1].rows.length - a[1].rows.length);
+    const content = ordered
+      .map(([code, group]) => {
+        const header = `# ${group.label} (${code}) — ${group.rows.length} proxy`;
+        return `${header}\n${group.rows.map((row) => row.url).join("\n")}`;
+      })
+      .join("\n\n");
+    download([content], `devyn-proxies-theo-khu-vuc-${stamp()}.txt`, "text/plain;charset=utf-8", true);
+    toast(`Đã xuất ${alive.length} proxy sống chia ${ordered.length} khu vực`, "success");
+  };
+
+  /** Trigger a text download. `raw` skips the trailing newline normalisation. */
+  const download = (lines, filename, mime = "text/plain;charset=utf-8", raw = false) => {
+    const content = raw ? lines[0] + "\n" : lines.join("\n") + "\n";
+    const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
-    const anchor = h("a", {
-      href: url,
-      download: `devyn-proxies-${wantAlive ? "alive" : "dead"}-${stamp()}.txt`,
-    });
+    const anchor = h("a", { href: url, download: filename });
     document.body.append(anchor);
     anchor.click();
     anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1500);
-    toast(`Đã xuất ${rows.length} proxy ${wantAlive ? "sống" : "die"}`, "success");
   };
 
   const counts = () => ({
@@ -450,7 +487,7 @@ export function createProxyPanel() {
         { class: "-mx-1 overflow-x-auto" },
         h(
           "table",
-          { class: "w-full min-w-[620px] border-collapse" },
+          { class: "w-full min-w-[760px] border-collapse" },
           h(
             "thead",
             {},
@@ -474,19 +511,19 @@ export function createProxyPanel() {
                 {},
                 h(
                   "td",
-                  { class: "table-cell max-w-[220px]" },
-                  h("p", { class: "truncate font-mono text-[11px] text-mist-100", title: row.url }, row.proxy),
+                  { class: "table-cell max-w-[260px]" },
+                  h("p", { class: "break-all font-mono text-[11px] text-mist-100", title: row.url }, row.proxy),
                 ),
-                h("td", { class: "table-cell font-mono tabular-nums" }, pingCell(row)),
+                h("td", { class: "table-cell whitespace-nowrap font-mono tabular-nums" }, pingCell(row)),
                 h("td", { class: "table-cell" }, geoCell(row)),
-                h("td", { class: "table-cell" }, badge(STRENGTH[row.strength]?.label || row.strength, STRENGTH[row.strength]?.tone)),
+                h("td", { class: "table-cell whitespace-nowrap" }, badge(STRENGTH[row.strength]?.label || row.strength, STRENGTH[row.strength]?.tone)),
                 h(
                   "td",
-                  { class: "table-cell max-w-[210px]" },
+                  { class: "table-cell min-w-[220px] max-w-[340px]" },
                   h(
                     "p",
                     {
-                      class: `truncate text-[11px] ${
+                      class: `text-[11px] leading-snug ${
                         row.result?.ok ? "text-mist-300" : row.strength === "pending" ? "text-ink-500" : "text-danger-400"
                       }`,
                       title: row.result?.message || "",
@@ -586,16 +623,20 @@ function pingCell(row) {
 
 function geoCell(row) {
   const geo = row.result?.geo;
-  if (!geo) return h("span", { class: "text-ink-500" }, "—");
+  if (!geo) {
+    return row.result?.ok
+      ? h("span", { class: "text-[11px] text-ink-500", title: "Chưa tra được khu vực" }, "Không rõ")
+      : h("span", { class: "text-ink-500" }, "—");
+  }
   return h(
     "div",
-    { class: "flex items-center gap-1.5" },
+    { class: "flex items-center gap-1.5 whitespace-nowrap" },
     h("span", { class: "text-[13px] leading-none" }, geo.flag || "🌐"),
     h(
       "div",
       { class: "min-w-0" },
-      h("p", { class: "truncate text-[11px] text-mist-200" }, geo.country || geo.countryCode),
-      geo.isp ? h("p", { class: "truncate text-[10px] text-ink-500", title: geo.isp }, geo.isp) : null,
+      h("p", { class: "text-[11px] text-mist-200" }, [geo.country || geo.countryCode, geo.city].filter(Boolean).join(" · ")),
+      geo.isp ? h("p", { class: "max-w-[170px] truncate text-[10px] text-ink-500", title: geo.isp }, geo.isp) : null,
     ),
   );
 }

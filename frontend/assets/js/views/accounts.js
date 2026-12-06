@@ -226,7 +226,7 @@ function accounts_displayProxy(proxy) {
 function openProxyCheckDialog() {
   const dialog = modal({
     title: "Kiểm tra proxy",
-    wide: true,
+    size: "xl",
     body: createProxyPanel(),
     footer: [h("button", { class: "btn-ghost", onclick: () => dialog.close() }, "Đóng")],
   });

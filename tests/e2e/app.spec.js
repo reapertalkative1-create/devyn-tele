@@ -185,6 +185,28 @@ test.describe("Accounts", () => {
     expect(file.suggestedFilename()).toMatch(/devyn-proxies-dead-\d{8}-\d{4}\.txt/);
   });
 
+  test("xuất proxy theo khu vực báo lỗi khi chưa có proxy sống", async ({ page, isMobile }) => {
+    const dialog = await openProxyPanel(page, isMobile);
+    await dialog.getByRole("textbox").first().fill("socks5://127.0.0.1:1");
+    await dialog.getByRole("button", { name: "Nạp danh sách" }).click();
+    await dialog.getByRole("button", { name: "Xuất theo khu vực" }).click();
+    await expect(page.getByText("Chưa có proxy sống để xuất theo khu vực")).toBeVisible();
+  });
+
+  test("hộp thoại proxy đủ rộng để đọc địa chỉ dài", async ({ page, isMobile }) => {
+    test.skip(isMobile, "kiểm tra bố cục desktop");
+    const dialog = await openProxyPanel(page, isMobile);
+    const long = "socks5://verylongusername:verylongpassword@proxy-host-name.example.com:1080";
+    await dialog.getByRole("textbox").first().fill(long);
+    await dialog.getByRole("button", { name: "Nạp danh sách" }).click();
+    await expect(dialog.getByText(long, { exact: true })).toBeVisible();
+
+    const clipped = await dialog.locator("tbody tr td p").evaluateAll((nodes) =>
+      nodes.filter((node) => node.scrollWidth > node.clientWidth + 1).length,
+    );
+    expect(clipped).toBe(0);
+  });
+
   test("nút lọc trùng loại bỏ proxy lặp", async ({ page, isMobile }) => {
     const dialog = await openProxyPanel(page, isMobile);
     await dialog.getByRole("textbox").first().fill("1.1.1.1:1080\n1.1.1.1:1080\nsocks5://1.1.1.1:1080\n2.2.2.2:1080");

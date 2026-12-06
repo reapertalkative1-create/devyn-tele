@@ -228,3 +228,75 @@ func CheckMany(ctx context.Context, checker Checker, urls []string, concurrency 
 	wg.Wait()
 	return results
 }
+
+// CheckBatch is CheckMany plus a single batched geolocation pass. Handshakes run
+// concurrently, then every working proxy host is resolved in one provider
+// request, which keeps location data on slow proxies instead of dropping it to
+// a rate limit.
+func CheckBatch(ctx context.Context, checker *DefaultChecker, urls []string, concurrency int) []Result {
+	results := make([]Result, len(urls))
+	if checker == nil {
+		return CheckMany(ctx, noopChecker{}, urls, concurrency)
+	}
+	if concurrency < 1 {
+		concurrency = 8
+	}
+	if concurrency > 32 {
+		concurrency = 32
+	}
+	sem := make(chan struct{}, concurrency)
+	var wg sync.WaitGroup
+
+	for index, raw := range urls {
+		wg.Add(1)
+		go func(i int, value string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			normalized, err := NormalizeLine(value)
+			if err != nil {
+				results[i] = Result{Kind: "invalid", Message: err.Error()}
+				return
+			}
+			cfg, err := Parse(normalized)
+			if err != nil {
+				results[i] = Result{Kind: "invalid", Message: err.Error()}
+				return
+			}
+			results[i] = checker.CheckHandshake(ctx, cfg, "")
+		}(index, raw)
+	}
+	wg.Wait()
+
+	if checker.Geo != nil {
+		hosts := make([]string, 0, len(results))
+		seen := make(map[string]struct{}, len(results))
+		for _, result := range results {
+			if !result.OK || result.Host == "" {
+				continue
+			}
+			if _, ok := seen[result.Host]; ok {
+				continue
+			}
+			seen[result.Host] = struct{}{}
+			hosts = append(hosts, result.Host)
+		}
+		located := checker.Geo.LookupMany(ctx, hosts)
+		for i := range results {
+			if !results[i].OK {
+				continue
+			}
+			if info := located[results[i].Host]; info != nil {
+				results[i].Geo = info
+			}
+		}
+	}
+	return results
+}
+
+type noopChecker struct{}
+
+func (noopChecker) Check(ctx context.Context, cfg Config, target string) Result {
+	return Result{Kind: cfg.Kind, Host: cfg.Host, Port: cfg.Port}
+}
