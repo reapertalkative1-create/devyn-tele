@@ -1,6 +1,6 @@
 /** App shell: sidebar, header, router, session guard. */
 
-import { h, icon, logoMark, toast } from "./ui.js";
+import { h, icon, toast } from "./ui.js";
 import { api } from "./api.js";
 import { state, NAV, currentRoute, resetState } from "./store.js";
 import { renderDashboard } from "./views/dashboard.js";
@@ -77,8 +77,8 @@ function renderShell() {
       "div",
       { class: "flex items-center gap-2.5 border-b border-ink-800 px-4 py-3.5" },
       h("div", {
-        class: "logo-tile logo-glow flex size-8 items-center justify-center rounded-lg",
-        html: logoMark("size-[18px]"),
+        class: "logo-glow flex size-8 items-center justify-center rounded-lg border border-accent-600/50 bg-gradient-to-br from-accent-500/25 to-accent-600/10 text-accent-300",
+        html: icon("send", "size-4"),
       }),
       h(
         "div",

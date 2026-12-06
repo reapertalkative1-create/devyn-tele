@@ -50,14 +50,6 @@ function appendChildren(el, children) {
   }
 }
 
-/**
- * Devyn mark: a faceted paper plane in mint gradient with a hairlined edge
- * and a joint node at the fold, so it reads as a forwarder, not a paper toy.
- */
-export function logoMark(cls = "size-5") {
-  return `<svg class="${cls}" viewBox="0 0 32 32" fill="none" aria-hidden="true"><defs><linearGradient id="dvMarkWing" x1="3" y1="4.2" x2="21" y2="21" gradientUnits="userSpaceOnUse"><stop stop-color="#e9fff7"/><stop offset="1" stop-color="#6ee7a8"/></linearGradient><linearGradient id="dvMarkBody" x1="14" y1="9" x2="30" y2="29" gradientUnits="userSpaceOnUse"><stop stop-color="#34d399"/><stop offset="1" stop-color="#0b7f5a"/></linearGradient></defs><path d="M29 4.2 3 13.5l9.4 3.2L14.2 28.4z" fill="url(#dvMarkBody)"/><path d="M29 4.2 3 13.5l9.4 3.2z" fill="url(#dvMarkWing)"/><path d="M29 4.2 3 13.5l9.4 3.2L14.2 28.4z" stroke="#eafff5" stroke-opacity=".6" stroke-width=".9" stroke-linejoin="round"/><circle cx="12.4" cy="16.7" r="1.1" fill="#eafff5" fill-opacity=".92"/></svg>`;
-}
-
 /** Inline SVG icon markup. */
 export function icon(name, cls = "size-4") {
   const path = PATHS[name] || PATHS.dashboard;
