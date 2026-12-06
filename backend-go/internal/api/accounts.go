@@ -1,6 +1,8 @@
 package api
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"net/http"
 	"strconv"
 	"strings"
@@ -17,7 +19,55 @@ func (s *Server) handleListAccounts(w http.ResponseWriter, r *http.Request, _ st
 		writeError(w, http.StatusInternalServerError, "accounts_failed", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"accounts": accounts})
+	live := s.liveSessions(r)
+	out := make([]map[string]any, 0, len(accounts))
+	for _, a := range accounts {
+		item := map[string]any{
+			"id":             a.ID,
+			"name":           a.Name,
+			"phone":          a.Phone,
+			"status":         a.Status,
+			"username":       a.Username,
+			"tgUserId":       a.TGUserID,
+			"lastError":      a.LastError,
+			"proxy":          a.Proxy,
+			"proxyStatus":    a.ProxyStatus,
+			"proxyCheckedAt": a.ProxyCheckedAt,
+			"createdAt":      a.CreatedAt,
+			"updatedAt":      a.UpdatedAt,
+			"live":           false,
+		}
+		if sess, ok := live[a.SessionID]; ok && a.SessionID != "" && sess.Known {
+			item["live"] = true
+			item["connected"] = sess.Connected
+			item["authorized"] = sess.Authorized
+			if sess.Username != "" {
+				item["username"] = sess.Username
+			}
+			if sess.Connected && sess.Authorized {
+				item["status"] = "online"
+			} else if !sess.Authorized {
+				item["status"] = "offline"
+			}
+		}
+		out = append(out, item)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"accounts": out})
+}
+
+// liveSessions fetches the worker's per-session state, tolerating a down worker.
+func (s *Server) liveSessions(r *http.Request) map[string]tgworker.Session {
+	ctx, cancel := s.workerCtx(r)
+	defer cancel()
+	sessions, err := s.worker.Sessions(ctx)
+	if err != nil {
+		return map[string]tgworker.Session{}
+	}
+	out := make(map[string]tgworker.Session, len(sessions))
+	for _, sess := range sessions {
+		out[sess.SessionID] = sess
+	}
+	return out
 }
 
 func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request, _ string) {
@@ -25,6 +75,14 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request, _ s
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "bad_id", "ID không hợp lệ")
 		return
+	}
+	account, getErr := s.db.GetAccount(r.Context(), id)
+	if getErr == nil && account.SessionID != "" {
+		ctx, cancel := s.workerCtx(r)
+		if err := s.worker.Logout(ctx, account.SessionID); err != nil {
+			s.log.Warn("cannot logout worker session", "account", id, "session", account.SessionID, "error", err)
+		}
+		cancel()
 	}
 	if err := s.db.DeleteAccount(r.Context(), id); err != nil {
 		if err == store.ErrNotFound {
@@ -62,14 +120,18 @@ func (s *Server) handleLoginStart(w http.ResponseWriter, r *http.Request, _ stri
 
 	ctx, cancel := s.workerCtx(r)
 	defer cancel()
-	state, err := s.worker.SendCode(ctx, payload.Phone, "")
+	sessionID := newSessionID()
+	state, err := s.worker.SendCode(ctx, payload.Phone, sessionID)
 	if err != nil {
 		s.workerError(w, err)
 		return
 	}
+	if state.Session != "" {
+		sessionID = state.Session
+	}
 
 	account, err := s.db.CreateAccount(r.Context(), store.Account{
-		Name: payload.Name, Phone: payload.Phone, Status: "pending", SessionID: state.Session,
+		Name: payload.Name, Phone: payload.Phone, Status: "pending", SessionID: sessionID,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "account_failed", err.Error())
@@ -222,4 +284,14 @@ func maskPhone(phone string) string {
 		return "***"
 	}
 	return strings.Repeat("*", len(phone)-4) + phone[len(phone)-4:]
+}
+
+// newSessionID builds a unique per-account session name so several accounts
+// can stay logged in at once without clobbering each other.
+func newSessionID() string {
+	buf := make([]byte, 6)
+	if _, err := rand.Read(buf); err != nil {
+		return "acct-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	}
+	return "acct-" + hex.EncodeToString(buf)
 }

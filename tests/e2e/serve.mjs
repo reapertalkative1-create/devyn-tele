@@ -38,8 +38,32 @@ const workerServer = createServer((req, res) => {
     if (url.pathname === "/status")
       return send(200, {
         ok: true, configured: true, connected: true, authorized: true,
+        activeSessions: 1, connectedSessions: 1,
         username: "devyn_e2e", userId: 7, lastError: "",
       });
+    if (url.pathname === "/config" && req.method === "PUT")
+      return send(200, {
+        configured: true, apiId: body.apiId, apiHash: "abcd****************wxyz",
+        source: "saved", fromEnv: false,
+      });
+    if (url.pathname === "/config")
+      return send(200, {
+        configured: true, apiId: 1234567, apiHash: "abcd****************wxyz",
+        source: "saved", fromEnv: false,
+      });
+    if (url.pathname === "/sessions")
+      return send(200, {
+        sessions: [
+          { sessionId: "acct-e2e", connected: true, authorized: true, username: "devyn_e2e", userId: 7, phone: "+84900000000" },
+        ],
+      });
+    if (url.pathname === "/auth/logout") return send(200, { ok: true });
+    if (url.pathname === "/auth/send-code")
+      return send(200, { stage: "code_sent", phone: body.phone, needCode: true, sessionId: "acct-e2e" });
+    if (url.pathname === "/auth/sign-in")
+      return send(200, { stage: "ready", sessionId: "acct-e2e", username: "devyn_e2e", userId: 7 });
+    if (url.pathname === "/auth/password")
+      return send(200, { stage: "ready", sessionId: "acct-e2e", username: "devyn_e2e", userId: 7 });
     if (url.pathname === "/forward" && req.method === "POST") {
       const id = body.jobId;
       const job = {

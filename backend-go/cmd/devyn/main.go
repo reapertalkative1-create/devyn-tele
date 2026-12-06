@@ -54,12 +54,15 @@ func main() {
 
 	go runner.Run(ctx)
 
+	handler := api.New(cfg, db, worker, runner, logger)
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           api.New(cfg, db, worker, runner, logger).Handler(),
+		Handler:           handler.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
+
+	go handler.SyncCredentials(ctx)
 
 	go func() {
 		logger.Info("devyn backend listening", "addr", cfg.Addr, "worker", cfg.WorkerURL)

@@ -7,7 +7,9 @@ machines where Telethon is not installed (integration tests use a fake).
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -57,6 +59,65 @@ def _translate(exc: Exception) -> Exception:
         return BadRequest("API ID/Hash không hợp lệ")
     log.warning("unmapped telegram error %s: %s", name, text)
     return TelegramUnavailable(f"Lỗi Telegram: {text[:200]}")
+
+
+def _credentials_path(settings: Settings) -> Path:
+    return settings.session_dir.parent / "telegram-credentials.json"
+
+
+def _load_api_credentials(settings: Settings) -> tuple[int, str]:
+    """Return runtime API credentials, preferring the saved JSON over .env."""
+    try:
+        raw = _credentials_path(settings).read_text(encoding="utf-8")
+        data = json.loads(raw)
+        api_id = int(data.get("apiId") or 0)
+        api_hash = str(data.get("apiHash") or "").strip()
+        if api_id > 0 and api_hash:
+            return api_id, api_hash
+    except (OSError, ValueError, TypeError):
+        pass
+    return settings.api_id, settings.api_hash
+
+
+def _save_api_credentials(settings: Settings, api_id: int, api_hash: str) -> None:
+    path = _credentials_path(settings)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps({"apiId": api_id, "apiHash": api_hash}, indent=2),
+        encoding="utf-8",
+    )
+    try:
+        os.chmod(path, 0o600)
+    except OSError:  # pragma: no cover - platform dependent
+        pass
+
+
+def _has_saved_api(settings: Settings) -> bool:
+    try:
+        return _credentials_path(settings).is_file()
+    except OSError:  # pragma: no cover - best effort
+        return False
+
+
+def _mask_hash(api_hash: str) -> str:
+    value = (api_hash or "").strip()
+    if not value:
+        return ""
+    if len(value) <= 8:
+        return "*" * len(value)
+    return f"{value[:4]}{'*' * (len(value) - 8)}{value[-4:]}"
+
+
+def _safe_bool(check: Any) -> bool:
+    """Evaluate a maybe-async predicate like client.is_user_authorized()."""
+    try:
+        result = check() if callable(check) else check
+    except Exception:  # pragma: no cover - client unavailable
+        return False
+    if asyncio.iscoroutine(result):
+        result.close()
+        return False
+    return bool(result)
 
 
 @dataclass(slots=True)
@@ -133,32 +194,72 @@ class ForwardJob:
 
 class TelegramService(Protocol):
     def status(self) -> dict[str, Any]: ...
+    def config(self) -> dict[str, Any]: ...
+    async def set_config(self, api_id: int, api_hash: str) -> dict[str, Any]: ...
+    def sessions(self) -> list[dict[str, Any]]: ...
     async def send_code(self, phone: str, session_id: str) -> AuthState: ...
     async def sign_in(self, code: str, session_id: str) -> AuthState: ...
     async def password(self, password: str, session_id: str) -> AuthState: ...
-    async def logout(self) -> None: ...
+    async def logout(self, session_id: str = "") -> None: ...
     async def start_forward(self, job: ForwardJob) -> ForwardJob: ...
     def forward_status(self, job_id: str) -> ForwardJob: ...
     async def cancel_forward(self, job_id: str) -> bool: ...
 
 
 class TelethonService:
-    """Real Telegram integration backed by Telethon."""
+    """Real Telegram integration backed by Telethon.
+
+    One TelegramClient is kept per session id so several accounts can stay
+    logged in at the same time. The API ID/Hash can be supplied at runtime,
+    persisted next to the sessions, and override the .env values once set.
+    """
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
-        self._client: Any = None
+        self._clients: dict[str, Any] = {}
         self._pending: dict[str, Any] = {}
+        self._phases: dict[str, dict[str, Any]] = {}
         self._auth = AuthState()
         self._jobs: dict[str, ForwardJob] = {}
         self._lock = asyncio.Lock()
+        self._api = _load_api_credentials(settings)
 
-    # -- helpers ---------------------------------------------------------
+    # -- credentials -----------------------------------------------------
+    def config(self) -> dict[str, Any]:
+        api_id, api_hash = self._api
+        return {
+            "configured": bool(api_id > 0 and api_hash),
+            "apiId": api_id,
+            "apiHash": _mask_hash(api_hash),
+            "source": "saved" if _has_saved_api(self._settings) else ("env" if self._settings.configured else "none"),
+            "fromEnv": self._settings.configured,
+        }
+
+    async def set_config(self, api_id: int, api_hash: str) -> dict[str, Any]:
+        api_hash = (api_hash or "").strip()
+        if api_id <= 0:
+            raise BadRequest("API ID phải là số dương")
+        if len(api_hash) < 16 or len(api_hash) > 64:
+            raise BadRequest("API Hash không hợp lệ (32 ký tự hex từ my.telegram.org)")
+        if not re.fullmatch(r"[0-9a-fA-F]+", api_hash):
+            raise BadRequest("API Hash chỉ gồm ký tự hex")
+        if (api_id, api_hash) == self._api:
+            return self.config()
+        async with self._lock:
+            await self._disconnect_all()
+            self._api = (api_id, api_hash)
+            _save_api_credentials(self._settings, api_id, api_hash)
+            self._phases.clear()
+            self._pending.clear()
+            self._auth = AuthState()
+        log.info("telegram api credentials updated api_id=%s", api_id)
+        return self.config()
+
     def _require_config(self) -> None:
-        if not self._settings.configured:
+        api_id, api_hash = self._api
+        if not (api_id > 0 and api_hash):
             raise NotConfigured(
-                "Chưa cấu hình DEVYN_TG_API_ID / DEVYN_TG_API_HASH. "
-                "Lấy tại https://my.telegram.org rồi chạy lại install.bat."
+                "Chưa cấu hình API ID/Hash. Nhập tại trang Tài khoản (lấy ở my.telegram.org)."
             )
 
     def _session_path(self, session_id: str) -> Path:
@@ -167,82 +268,156 @@ class TelethonService:
             raise BadRequest("Session ID không hợp lệ")
         return self._settings.session_dir / f"{name}.session"
 
-    async def _ensure_client(self, session_id: str = "") -> Any:
-        self._require_config()
+    def _new_client(self, sid: str) -> Any:
         from telethon import TelegramClient  # local import keeps startup cheap
 
-        if self._client is None:
-            sid = session_id or (self._auth.session_id if self._auth.session_id else "default")
-            path = self._session_path(sid)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            client = TelegramClient(str(path), self._settings.api_id, self._settings.api_hash)
-            await client.connect()
-            self._client = client
-        return self._client
+        path = self._session_path(sid)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        api_id, api_hash = self._api
+        return TelegramClient(str(path), api_id, api_hash)
 
-    def _load_auth(self, client: Any) -> None:
+    async def _client_for(self, sid: str) -> Any:
+        client = self._clients.get(sid)
+        if client is None:
+            client = self._new_client(sid)
+            self._clients[sid] = client
+        if not client.is_connected():
+            await client.connect()
+        return client
+
+    async def _disconnect_session(self, sid: str) -> None:
+        client = self._clients.pop(sid, None)
+        if client is None:
+            return
         try:
-            me = getattr(client, "_self_user", None)
-        except Exception:  # pragma: no cover - defensive
-            me = None
-        if me is not None:
-            self._auth.stage = "ready"
-            self._auth.username = getattr(me, "username", "") or ""
-            self._auth.user_id = int(getattr(me, "id", 0) or 0)
+            await client.disconnect()
+        except Exception:  # pragma: no cover - best effort
+            pass
+
+    async def _disconnect_all(self) -> None:
+        for sid in list(self._clients):
+            await self._disconnect_session(sid)
+
+    async def hydrate(self) -> None:
+        """Reconnect stored sessions at startup so live status survives restarts."""
+        api_id, api_hash = self._api
+        if not (api_id > 0 and api_hash):
+            return
+        try:
+            files = sorted(self._settings.session_dir.glob("*.session"))
+        except OSError:
+            return
+        for path in files:
+            sid = path.stem
+            if sid in self._phases:
+                continue
+            try:
+                client = await self._client_for(sid)
+                authorized = await client.is_user_authorized()
+                username, user_id = "", 0
+                if authorized:
+                    me = await client.get_me()
+                    username = getattr(me, "username", "") or ""
+                    user_id = int(getattr(me, "id", 0) or 0)
+                self._set_phase(sid, authorized=authorized, username=username, userId=user_id)
+            except Exception as exc:  # pragma: no cover - one bad session must not stop startup
+                log.warning("cannot hydrate session %s: %s", sid, exc)
+                await self._disconnect_session(sid)
+
+    # -- sessions --------------------------------------------------------
+    def _session_ids(self) -> list[str]:
+        try:
+            files = sorted(self._settings.session_dir.glob("*.session"))
+        except OSError:
+            files = []
+        ids = [p.stem for p in files]
+        for sid in self._phases:
+            if sid not in ids:
+                ids.append(sid)
+        return ids
+
+    def sessions(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for sid in self._session_ids():
+            client = self._clients.get(sid)
+            phase = self._phases.get(sid)
+            known = phase is not None
+            phase = phase or {}
+            out.append(
+                {
+                    "sessionId": sid,
+                    "known": known,
+                    "connected": bool(client is not None and _safe_bool(client.is_connected)),
+                    "authorized": bool(phase.get("authorized", False)),
+                    "username": phase.get("username", ""),
+                    "userId": phase.get("userId", 0),
+                    "phone": phase.get("phone", ""),
+                }
+            )
+        return out
 
     # -- status ----------------------------------------------------------
     def status(self) -> dict[str, Any]:
-        connected = bool(self._client and getattr(self._client, "is_connected", lambda: False)())
-        authorized = bool(self._client and getattr(self._client, "is_user_authorized", lambda: False)())
+        api_id, api_hash = self._api
+        configured = bool(api_id > 0 and api_hash)
+        authorized = [sid for sid, p in self._phases.items() if p.get("authorized")]
+        connected = [sid for sid, c in self._clients.items() if _safe_bool(c.is_connected)]
+        primary_sid = self._auth.session_id or (authorized[0] if authorized else "")
+        primary = self._phases.get(primary_sid, {})
         return {
             "ok": True,
-            "configured": self._settings.configured,
-            "connected": connected,
-            "authorized": authorized,
-            "username": self._auth.username,
-            "userId": self._auth.user_id,
+            "configured": configured,
+            "connected": bool(connected),
+            "authorized": bool(authorized),
+            "activeSessions": len(authorized),
+            "connectedSessions": len(connected),
+            "username": primary.get("username", self._auth.username),
+            "userId": primary.get("userId", self._auth.user_id),
             "lastError": self._auth.last_error,
         }
 
     # -- auth ------------------------------------------------------------
+    def _set_phase(self, sid: str, **fields: Any) -> dict[str, Any]:
+        phase = self._phases.setdefault(sid, {"phone": "", "username": "", "userId": 0, "authorized": False})
+        phase.update({k: v for k, v in fields.items() if v is not None})
+        return phase
+
+    def _state_for(self, sid: str, stage: str, **kw: Any) -> AuthState:
+        phase = self._phases.get(sid) or {}
+        self._auth = AuthState(
+            stage=stage,
+            phone=phase.get("phone", ""),
+            session_id=sid,
+            username=phase.get("username", ""),
+            user_id=int(phase.get("userId", 0) or 0),
+            **kw,
+        )
+        return self._auth
+
     async def send_code(self, phone: str, session_id: str) -> AuthState:
         phone = (phone or "").strip()
         if len(phone) < 6:
             raise BadRequest("Số điện thoại không hợp lệ")
-        sid = session_id or f"acct-{int(time.time())}"
+        sid = (session_id or "").strip() or f"acct-{int(time.time())}"
+        self._session_path(sid)  # validate the id early
         self._require_config()
-        from telethon import TelegramClient
-
-        path = self._session_path(sid)
-        path.parent.mkdir(parents=True, exist_ok=True)
         async with self._lock:
-            if self._client is not None and self._auth.session_id != sid:
-                try:
-                    await self._client.disconnect()
-                except Exception:  # pragma: no cover
-                    pass
-                self._client = None
-            client = TelegramClient(str(path), self._settings.api_id, self._settings.api_hash)
             try:
-                await client.connect()
+                client = await self._client_for(sid)
                 if await client.is_user_authorized():
                     me = await client.get_me()
-                    self._client = client
-                    self._auth = AuthState(
-                        stage="ready",
+                    self._set_phase(
+                        sid,
                         phone=phone,
-                        session_id=sid,
+                        authorized=True,
                         username=getattr(me, "username", "") or "",
-                        user_id=int(getattr(me, "id", 0) or 0),
+                        userId=int(getattr(me, "id", 0) or 0),
                     )
-                    return self._auth
+                    return self._state_for(sid, "ready", need_code=False)
                 sent = await client.send_code_request(phone)
-                self._client = client
                 self._pending[sid] = sent.phone_code_hash
-                self._auth = AuthState(
-                    stage="code_sent", phone=phone, need_code=True, session_id=sid
-                )
-                return self._auth
+                self._set_phase(sid, phone=phone, authorized=False)
+                return self._state_for(sid, "code_sent", need_code=True)
             except Exception as exc:
                 self._auth.last_error = str(exc)[:300]
                 raise _translate(exc) from exc
@@ -251,20 +426,17 @@ class TelethonService:
         code = (code or "").strip().replace(" ", "").replace("-", "")
         if not code.isdigit():
             raise BadRequest("Mã đăng nhập chỉ gồm chữ số")
-        sid = session_id or self._auth.session_id
+        sid = (session_id or self._auth.session_id or "").strip()
         if not sid or sid not in self._pending:
             raise BadRequest("Chưa yêu cầu gửi mã cho phiên này")
-        client = await self._ensure_client(sid)
+        client = await self._client_for(sid)
+        phone = (self._phases.get(sid) or {}).get("phone", "")
         try:
-            await client.sign_in(
-                phone=self._auth.phone, code=code, phone_code_hash=self._pending[sid]
-            )
+            await client.sign_in(phone=phone, code=code, phone_code_hash=self._pending[sid])
         except Exception as exc:
             if type(exc).__name__ == "SessionPasswordNeededError":
-                self._auth.stage = "password_needed"
-                self._auth.need_code = False
-                self._auth.need_password = True
-                return self._auth
+                self._set_phase(sid, authorized=False)
+                return self._state_for(sid, "password_needed", need_code=False, need_password=True)
             self._auth.last_error = str(exc)[:300]
             raise _translate(exc) from exc
         return await self._finish_login(sid)
@@ -272,8 +444,10 @@ class TelethonService:
     async def password(self, password: str, session_id: str) -> AuthState:
         if not password:
             raise BadRequest("Cần nhập mật khẩu 2FA")
-        sid = session_id or self._auth.session_id
-        client = await self._ensure_client(sid)
+        sid = (session_id or self._auth.session_id or "").strip()
+        if not sid:
+            raise BadRequest("Thiếu session đăng nhập")
+        client = await self._client_for(sid)
         try:
             await client.sign_in(password=password)
         except Exception as exc:
@@ -282,33 +456,36 @@ class TelethonService:
         return await self._finish_login(sid)
 
     async def _finish_login(self, sid: str) -> AuthState:
-        client = self._client
+        client = await self._client_for(sid)
         me = await client.get_me()
         self._pending.pop(sid, None)
-        self._auth = AuthState(
-            stage="ready",
-            phone=self._auth.phone,
-            session_id=sid,
+        self._set_phase(
+            sid,
+            authorized=True,
             username=getattr(me, "username", "") or "",
-            user_id=int(getattr(me, "id", 0) or 0),
+            userId=int(getattr(me, "id", 0) or 0),
         )
-        log.info("telegram login ok user=%s", self._auth.username or self._auth.user_id)
-        return self._auth
+        state = self._state_for(sid, "ready", need_code=False, need_password=False)
+        log.info("telegram login ok session=%s user=%s", sid, state.username or state.user_id)
+        return state
 
-    async def logout(self) -> None:
+    async def logout(self, session_id: str = "") -> None:
+        sid = (session_id or "").strip()
         async with self._lock:
-            if self._client is not None:
-                try:
-                    await self._client.log_out()
-                except Exception:  # pragma: no cover
-                    pass
-                try:
-                    await self._client.disconnect()
-                except Exception:  # pragma: no cover
-                    pass
-            self._client = None
-            self._pending.clear()
-            self._auth = AuthState()
+            targets = [sid] if sid else list(self._clients) + [s for s in self._phases if s not in self._clients]
+            for target in targets:
+                client = self._clients.get(target)
+                if client is not None:
+                    try:
+                        await client.log_out()
+                    except Exception:  # pragma: no cover
+                        pass
+                await self._disconnect_session(target)
+                self._pending.pop(target, None)
+                self._phases.pop(target, None)
+                if self._auth.session_id in ("", target):
+                    self._auth = AuthState()
+        log.info("telegram logout session=%s", sid or "all")
 
     # -- peers -----------------------------------------------------------
     async def _entity(self, client: Any, parsed: PeerRef) -> Any:
@@ -328,7 +505,11 @@ class TelethonService:
 
     # -- forwarding ------------------------------------------------------
     async def start_forward(self, job: ForwardJob) -> ForwardJob:
-        client = await self._ensure_client(job.session_id)
+        self._require_config()
+        sid = (job.session_id or "").strip()
+        if not sid:
+            raise BadRequest("Thiếu session đăng nhập cho tác vụ")
+        client = await self._client_for(sid)
         if not await client.is_user_authorized():
             raise Unauthorized("Tài khoản chưa đăng nhập Telegram")
         job.outcomes = [TargetOutcome(target=t) for t in job.targets]

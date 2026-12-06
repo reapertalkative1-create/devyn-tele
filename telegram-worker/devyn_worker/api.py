@@ -82,10 +82,23 @@ def create_app(settings: Settings, service: TelegramService) -> web.Application:
     app.middlewares.append(guard)
 
     async def health(_: web.Request) -> web.Response:
-        return _json({"ok": True, "configured": settings.configured, "version": "1.0.0"})
+        configured = bool(service.status().get("configured", settings.configured))
+        return _json({"ok": True, "configured": configured, "version": "1.0.0"})
 
     async def status(_: web.Request) -> web.Response:
         return _json(service.status())
+
+    async def get_config(_: web.Request) -> web.Response:
+        return _json(service.config())
+
+    async def set_config(request: web.Request) -> web.Response:
+        data = await _body(request)
+        api_id = _int(data, "apiId")
+        api_hash = str(data.get("apiHash", "")).strip()
+        return _json(await service.set_config(api_id, api_hash))
+
+    async def sessions(_: web.Request) -> web.Response:
+        return _json({"sessions": service.sessions()})
 
     async def send_code(request: web.Request) -> web.Response:
         data = await _body(request)
@@ -102,8 +115,9 @@ def create_app(settings: Settings, service: TelegramService) -> web.Application:
         state = await service.password(str(data.get("password", "")), str(data.get("sessionId", "")))
         return _json(state.to_json())
 
-    async def logout(_: web.Request) -> web.Response:
-        await service.logout()
+    async def logout(request: web.Request) -> web.Response:
+        data = await _body(request)
+        await service.logout(str(data.get("sessionId", "")))
         return _json({"ok": True})
 
     async def start_forward(request: web.Request) -> web.Response:
@@ -144,6 +158,9 @@ def create_app(settings: Settings, service: TelegramService) -> web.Application:
 
     app.router.add_get("/health", health)
     app.router.add_get("/status", status)
+    app.router.add_get("/config", get_config)
+    app.router.add_put("/config", set_config)
+    app.router.add_get("/sessions", sessions)
     app.router.add_post("/auth/send-code", send_code)
     app.router.add_post("/auth/sign-in", sign_in)
     app.router.add_post("/auth/password", password)

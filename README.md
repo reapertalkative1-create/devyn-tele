@@ -34,14 +34,17 @@ Script sẽ:
 
 ## Cấu hình Telegram API
 
-Mở `.env` và điền:
+Có hai cách, dùng cách nào cũng được:
+
+1. **Trong ứng dụng (khuyến nghị):** mở trang **Tài khoản** → thẻ **API ID / Hash** → dán `API ID` và `API Hash` → **Lưu**. Nhập một lần, hệ thống tự lưu và dùng cho mọi tài khoản.
+2. **Qua `.env`:**
 
 ```ini
 DEVYN_TG_API_ID=1234567
 DEVYN_TG_API_HASH=abcdef0123456789abcdef0123456789
 ```
 
-Lấy tại <https://my.telegram.org/apps>. Không có hai giá trị này worker vẫn chạy nhưng `/health` trả `configured: false` và mọi thao tác Telegram sẽ báo lỗi cấu hình.
+Lấy tại <https://my.telegram.org/apps>. Giá trị nhập trong ứng dụng được lưu cạnh session (`data/telegram-credentials.json`) và trong SQLite, ưu tiên hơn `.env`; backend tự đẩy lại worker mỗi khi khởi động. Không có hai giá trị này worker vẫn chạy nhưng `/health` trả `configured: false` và mọi thao tác Telegram sẽ báo lỗi cấu hình.
 
 ## Chạy
 
@@ -66,7 +69,7 @@ stop.bat
 | Trang | Chức năng |
 | --- | --- |
 | Dashboard | Thống kê tài khoản/job, trạng thái kết nối Telegram, nhật ký gần đây |
-| Accounts | Đăng nhập Telegram bằng số điện thoại (gửi mã → mã/2FA), đăng xuất, xem trạng thái; kiểm tra proxy SOCKS5/HTTP đơn lẻ hoặc hàng loạt |
+| Accounts | Thêm nhiều tài khoản Telegram (mỗi tài khoản một phiên riêng, đăng nhập song song), nhập API ID/Hash một lần, đăng xuất, xem trạng thái; kiểm tra proxy SOCKS5/HTTP đơn lẻ hoặc hàng loạt |
 | Jobs | Tạo tác vụ chuyển tiếp (tin mới nhất hoặc theo ID), theo dõi tiến trình từng nhóm đích, hủy giữa chừng |
 | Logs | Nhật ký hệ thống có lọc theo mức |
 | Settings | Chỉnh giới hạn vận hành (nghỉ giây, số tin/phút), xem thông tin môi trường |
@@ -115,8 +118,8 @@ Bấm **Kiểm tra proxy** ở thanh công cụ Accounts để mở bảng kiể
 | `DEVYN_WORKER_TOKEN` | — | Bearer token Go ↔ worker |
 | `DEVYN_WORKER_TIMEOUT` | `30s` | Timeout gọi worker |
 | `DEVYN_WORKER_ADDR` | `127.0.0.1:8090` | Địa chỉ lắng nghe của worker |
-| `DEVYN_TG_API_ID` / `DEVYN_TG_API_HASH` | — | Telegram API credentials |
-| `DEVYN_TG_SESSION_DIR` | `data/telegram-sessions` | Nơi lưu session Telethon |
+| `DEVYN_TG_API_ID` / `DEVYN_TG_API_HASH` | — | Telegram API credentials (có thể nhập trong ứng dụng thay vì `.env`) |
+| `DEVYN_TG_SESSION_DIR` | `data/telegram-sessions` | Nơi lưu session Telethon (mỗi tài khoản một file) |
 
 Biến môi trường thắng giá trị trong `.env`. `.env` được tìm từ thư mục hiện tại lên tối đa 4 cấp; đặt `DEVYN_ENV_FILE` để chỉ định file cụ thể.
 

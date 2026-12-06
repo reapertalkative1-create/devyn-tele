@@ -69,6 +69,8 @@ export const api = {
   loginPassword: (accountId, sessionId, password) =>
     request("POST", "/api/accounts/login/password", { accountId, sessionId, password }),
   checkProxy: (payload) => request("POST", "/api/accounts/proxy/check", payload),
+  workerConfig: () => request("GET", "/api/worker/config"),
+  saveCredentials: (apiId, apiHash) => request("POST", "/api/worker/credentials", { apiId, apiHash }),
   parseProxies: (text) => request("POST", "/api/proxies/parse", { text }),
   checkProxies: (proxies, concurrency = 12) =>
     request("POST", "/api/proxies/check", { proxies, concurrency }),

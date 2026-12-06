@@ -15,10 +15,30 @@ class FakeService:
     def __init__(self) -> None:
         self.jobs: dict[str, ForwardJob] = {}
         self.logged_out = False
+        self.logout_sessions: list[str] = []
+        self.config_data = {
+            "configured": True,
+            "apiId": 1,
+            "apiHash": "abcd********wxyz",
+            "source": "env",
+            "fromEnv": True,
+        }
 
     def status(self):
         return {"ok": True, "configured": True, "connected": True, "authorized": True,
+                "activeSessions": 1, "connectedSessions": 1,
                 "username": "devyn", "userId": 42, "lastError": ""}
+
+    def config(self):
+        return dict(self.config_data)
+
+    async def set_config(self, api_id: int, api_hash: str):
+        self.config_data.update({"apiId": api_id, "source": "saved", "configured": True})
+        return self.config()
+
+    def sessions(self):
+        return [{"sessionId": "sess-1", "connected": True, "authorized": True,
+                 "username": "devyn", "userId": 42, "phone": "+84900000000"}]
 
     async def send_code(self, phone: str, session_id: str) -> AuthState:
         return AuthState(stage="code_sent", phone=phone, need_code=True, session_id="sess-1")
@@ -31,8 +51,9 @@ class FakeService:
     async def password(self, password: str, session_id: str) -> AuthState:
         return AuthState(stage="ready", session_id="sess-1", username="devyn", user_id=42)
 
-    async def logout(self) -> None:
+    async def logout(self, session_id: str = "") -> None:
         self.logged_out = True
+        self.logout_sessions.append(session_id)
 
     async def start_forward(self, job: ForwardJob) -> ForwardJob:
         job.status = "completed"
@@ -132,6 +153,34 @@ async def test_forward_rejects_empty_targets(client: TestClient) -> None:
 
 @pytest.mark.asyncio
 async def test_logout_toggles_service(client: TestClient) -> None:
-    response = await client.post("/auth/logout", json={}, headers={"Authorization": "Bearer secret"})
+    response = await client.post(
+        "/auth/logout", json={"sessionId": "sess-1"}, headers={"Authorization": "Bearer secret"}
+    )
     assert response.status == 200
     assert client.service.logged_out is True  # type: ignore[attr-defined]
+    assert client.service.logout_sessions == ["sess-1"]  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+async def test_config_get_and_update(client: TestClient) -> None:
+    headers = {"Authorization": "Bearer secret"}
+    got = await client.get("/config", headers=headers)
+    assert got.status == 200
+    assert (await got.json())["source"] == "env"
+
+    updated = await client.put(
+        "/config", json={"apiId": 123, "apiHash": "0123456789abcdef0123456789abcdef"}, headers=headers
+    )
+    assert updated.status == 200
+    body = await updated.json()
+    assert body["source"] == "saved"
+    assert body["apiId"] == 123
+
+
+@pytest.mark.asyncio
+async def test_sessions_listing(client: TestClient) -> None:
+    response = await client.get("/sessions", headers={"Authorization": "Bearer secret"})
+    assert response.status == 200
+    body = await response.json()
+    assert body["sessions"][0]["sessionId"] == "sess-1"
+    assert body["sessions"][0]["authorized"] is True

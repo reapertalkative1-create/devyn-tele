@@ -91,13 +91,19 @@ test.describe("Accounts", () => {
 
   test("mở hộp thoại thêm tài khoản", async ({ page, isMobile }) => {
     await nav(page, "Tài khoản", isMobile);
-    await expect(page.getByText("Đã đăng nhập: devyn_e2e")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("1 phiên đang đăng nhập")).toBeVisible({ timeout: 10_000 });
     await page.getByRole("button", { name: "Thêm tài khoản" }).first().click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByPlaceholder("+84900000000")).toBeVisible();
     await dialog.getByPlaceholder("+84900000000").fill("123");
     await dialog.getByRole("button", { name: "Gửi mã đăng nhập" }).click();
     await expect(dialog.getByText("Số điện thoại không hợp lệ")).toBeVisible();
+  });
+
+  test("thẻ API ID/Hash hiển thị trạng thái đã lưu", async ({ page, isMobile }) => {
+    await nav(page, "Tài khoản", isMobile);
+    await expect(page.getByText("Đã lưu")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("ID 1234567")).toBeVisible();
   });
 
   test("kiểm tra proxy báo lỗi khi địa chỉ sai", async ({ page, isMobile }) => {

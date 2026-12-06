@@ -15,7 +15,17 @@ from devyn_worker.telegram import AuthState, ForwardJob
 class FakeService:
     def status(self):
         return {"ok": True, "configured": True, "connected": True, "authorized": False,
+                "activeSessions": 0, "connectedSessions": 1,
                 "username": "", "userId": 0, "lastError": "chưa đăng nhập"}
+
+    def config(self):
+        return {"configured": True, "apiId": 1, "apiHash": "abcd****wxyz", "source": "env", "fromEnv": True}
+
+    async def set_config(self, api_id: int, api_hash: str):
+        return self.config()
+
+    def sessions(self):
+        return []
 
     async def send_code(self, phone: str, session_id: str) -> AuthState:
         return AuthState(stage="code_sent", phone=phone, need_code=True, session_id="s1")
@@ -26,7 +36,7 @@ class FakeService:
     async def password(self, password: str, session_id: str) -> AuthState:
         return AuthState(stage="ready", session_id="s1", username="devyn", user_id=1)
 
-    async def logout(self) -> None:
+    async def logout(self, session_id: str = "") -> None:
         return None
 
     async def start_forward(self, job: ForwardJob) -> ForwardJob:

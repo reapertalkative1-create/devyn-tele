@@ -53,12 +53,35 @@ func (e *Error) Error() string {
 func (e *Error) Unreachable() bool { return e.Status == 0 || e.Status == 503 }
 
 type Status struct {
-	OK         bool   `json:"ok"`
+	OK                bool   `json:"ok"`
+	Configured        bool   `json:"configured"`
+	Connected         bool   `json:"connected"`
+	Authorized        bool   `json:"authorized"`
+	ActiveSessions    int    `json:"activeSessions"`
+	ConnectedSessions int    `json:"connectedSessions"`
+	Username          string `json:"username"`
+	UserID            int64  `json:"userId"`
+	Error             string `json:"lastError"`
+}
+
+// Config is the Telegram API credential state reported by the worker.
+type Config struct {
+	Configured bool   `json:"configured"`
+	APIID      int64  `json:"apiId"`
+	APIHash    string `json:"apiHash"`
+	Source     string `json:"source"`
+	FromEnv    bool   `json:"fromEnv"`
+}
+
+// Session describes one stored Telegram login on the worker side.
+type Session struct {
+	SessionID  string `json:"sessionId"`
+	Known      bool   `json:"known"`
 	Connected  bool   `json:"connected"`
 	Authorized bool   `json:"authorized"`
 	Username   string `json:"username"`
 	UserID     int64  `json:"userId"`
-	Error      string `json:"lastError"`
+	Phone      string `json:"phone"`
 }
 
 type AuthState struct {
@@ -175,6 +198,31 @@ func (c *Client) Status(ctx context.Context) (Status, error) {
 	return s, err
 }
 
+// Config reports the Telegram API credential state.
+func (c *Client) Config(ctx context.Context) (Config, error) {
+	var cfg Config
+	err := c.do(ctx, http.MethodGet, "/config", nil, &cfg)
+	return cfg, err
+}
+
+// SetConfig saves new API credentials on the worker and returns the new state.
+func (c *Client) SetConfig(ctx context.Context, apiID int64, apiHash string) (Config, error) {
+	var cfg Config
+	err := c.do(ctx, http.MethodPut, "/config", map[string]any{"apiId": apiID, "apiHash": apiHash}, &cfg)
+	return cfg, err
+}
+
+// Sessions lists the Telegram sessions the worker knows about.
+func (c *Client) Sessions(ctx context.Context) ([]Session, error) {
+	var payload struct {
+		Sessions []Session `json:"sessions"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/sessions", nil, &payload); err != nil {
+		return nil, err
+	}
+	return payload.Sessions, nil
+}
+
 // SendCode starts a phone login.
 func (c *Client) SendCode(ctx context.Context, phone, sessionID string) (AuthState, error) {
 	var s AuthState
@@ -196,9 +244,9 @@ func (c *Client) Password(ctx context.Context, password, sessionID string) (Auth
 	return s, err
 }
 
-// Logout drops the worker session.
-func (c *Client) Logout(ctx context.Context) error {
-	return c.do(ctx, http.MethodPost, "/auth/logout", map[string]any{}, nil)
+// Logout drops a worker session. An empty sessionID logs out every session.
+func (c *Client) Logout(ctx context.Context, sessionID string) error {
+	return c.do(ctx, http.MethodPost, "/auth/logout", map[string]any{"sessionId": sessionID}, nil)
 }
 
 // StartForward asks the worker to start a forward job in the background.

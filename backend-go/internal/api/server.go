@@ -78,6 +78,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/settings", s.withUser(s.handleUpdateSettings))
 
 	mux.HandleFunc("GET /api/worker/status", s.withUser(s.handleWorkerStatus))
+	mux.HandleFunc("GET /api/worker/config", s.withUser(s.handleWorkerConfig))
+	mux.HandleFunc("POST /api/worker/credentials", s.withUser(s.handleSaveCredentials))
 
 	static := http.FileServer(http.Dir(s.cfg.FrontendDir))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

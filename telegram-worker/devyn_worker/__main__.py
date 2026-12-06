@@ -31,8 +31,16 @@ def main() -> int:
             "DEVYN_TG_API_ID / DEVYN_TG_API_HASH chưa cấu hình; các thao tác Telegram sẽ trả 503"
         )
     service = TelethonService(settings)
+    app = create_app(settings, service)
+
+    async def _startup(_: web.Application) -> None:
+        hydrate = getattr(service, "hydrate", None)
+        if hydrate is not None:
+            await hydrate()
+
+    app.on_startup.append(_startup)
     web.run_app(
-        create_app(settings, service),
+        app,
         host=host,
         port=int(port),
         print=None,

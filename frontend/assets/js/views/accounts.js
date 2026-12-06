@@ -7,7 +7,10 @@ import { createProxyPanel } from "./proxy-panel.js";
 export async function renderAccounts(root) {
   const listBox = h("div", { class: "space-y-2" }, skeleton(3));
   const workerBox = h("div", { class: "text-[12px] text-mist-400" }, "Đang kiểm tra…");
+  const apiBox = h("div", { class: "text-[12px] text-mist-400" }, "Đang kiểm tra…");
   let accountsCache = [];
+  let configCache = null;
+  let editingApi = false;
 
   const addBtn = h(
     "button",
@@ -44,20 +47,131 @@ export async function renderAccounts(root) {
           addBtn,
         ),
       ),
-      card({ title: "Worker", subtitle: "Trạng thái tích hợp Telegram", body: workerBox }),
+      h(
+        "div",
+        { class: "grid gap-4 xl:grid-cols-2" },
+        card({ title: "Worker", subtitle: "Trạng thái tích hợp Telegram", body: workerBox }),
+        card({ title: "API ID / Hash", subtitle: "Thông tin ứng dụng lấy từ my.telegram.org", body: apiBox }),
+      ),
       card({ title: "Danh sách tài khoản", body: listBox }),
     ),
   );
 
   const load = async () => {
     try {
-      const [accounts, worker] = await Promise.all([api.accounts(), api.workerStatus().catch(() => null)]);
+      const [accounts, worker, config] = await Promise.all([
+        api.accounts(),
+        api.workerStatus().catch(() => null),
+        api.workerConfig().catch(() => null),
+      ]);
       paintWorker(worker?.worker);
+      configCache = config?.config || null;
+      paintConfig(configCache);
       accountsCache = accounts.accounts || [];
       paintAccounts(accountsCache);
     } catch (error) {
       toast(error.message, "error");
     }
+  };
+
+  const paintConfig = (config) => {
+    if (editingApi) return;
+    if (!config) {
+      apiBox.replaceChildren(
+        h("p", { class: "text-danger-400" }, "Worker không phản hồi."),
+      );
+      return;
+    }
+    if (config.configured && config.source !== "none") {
+      const sourceLabel = config.source === "saved" ? "Đã lưu" : "Từ .env";
+      apiBox.replaceChildren(
+        h(
+          "div",
+          { class: "flex flex-wrap items-center gap-3" },
+          h("span", { class: "chip border-accent-600/40 bg-accent-500/10 text-accent-300" }, sourceLabel),
+          h("span", { class: "font-mono text-[12px] text-mist-300" }, `ID ${config.apiId}`),
+          h("span", { class: "font-mono text-[11px] text-ink-500" }, config.apiHash || "••••"),
+        ),
+        h("p", { class: "mt-2 text-[11px] text-ink-500" }, "Nhập một lần, hệ thống tự lưu và dùng cho mọi tài khoản."),
+        h(
+          "button",
+          { class: "btn-ghost mt-2 !px-2 !py-1 text-[11px]", onclick: () => startEditConfig(config) },
+          "Đổi",
+        ),
+      );
+      return;
+    }
+    startEditConfig(config);
+  };
+
+  const startEditConfig = (config) => {
+    editingApi = true;
+    const idInput = h("input", {
+      class: "input-mono",
+      placeholder: "12345678",
+      value: config?.apiId ? String(config.apiId) : "",
+      autocomplete: "off",
+      inputmode: "numeric",
+    });
+    const hashInput = h("input", {
+      class: "input-mono",
+      placeholder: "0123456789abcdef0123456789abcdef",
+      autocomplete: "off",
+      spellcheck: "false",
+    });
+    const errorBox = h("p", { class: "hidden text-[11px] text-danger-400" });
+    const submit = h("button", { class: "btn-primary" }, "Lưu");
+    const cancel = config?.configured
+      ? h("button", { class: "btn-ghost", onclick: () => { editingApi = false; paintConfig(config); } }, "Hủy")
+      : null;
+
+    apiBox.replaceChildren(
+      h(
+        "div",
+        { class: "space-y-3" },
+        h(
+          "p",
+          { class: "text-[12px] text-mist-400" },
+          "Tạo ứng dụng tại my.telegram.org → API development tools, rồi dán API ID và API Hash vào đây.",
+        ),
+        field({ label: "API ID", control: idInput }),
+        field({ label: "API Hash", control: hashInput, hint: "Chuỗi hex 32 ký tự." }),
+        errorBox,
+        h("div", { class: "flex items-center gap-2" }, submit, cancel),
+      ),
+    );
+    idInput.focus();
+
+    submit.addEventListener("click", async () => {
+      errorBox.classList.add("hidden");
+      const apiId = Number(idInput.value.trim());
+      const apiHash = hashInput.value.trim();
+      if (!apiId || apiId <= 0) {
+        errorBox.textContent = "API ID phải là số dương";
+        errorBox.classList.remove("hidden");
+        return;
+      }
+      if (!/^[0-9a-fA-F]{16,64}$/.test(apiHash)) {
+        errorBox.textContent = "API Hash phải là chuỗi hex 32 ký tự";
+        errorBox.classList.remove("hidden");
+        return;
+      }
+      submit.disabled = true;
+      submit.replaceChildren(spinner("size-4"), "Đang lưu…");
+      try {
+        const { config: saved } = await api.saveCredentials(apiId, apiHash);
+        editingApi = false;
+        configCache = saved;
+        toast("Đã lưu API ID/Hash", "success");
+        paintConfig(saved);
+      } catch (error) {
+        errorBox.textContent = error.message;
+        errorBox.classList.remove("hidden");
+      } finally {
+        submit.disabled = false;
+        submit.replaceChildren("Lưu");
+      }
+    });
   };
 
   const paintWorker = (worker) => {
@@ -68,15 +182,21 @@ export async function renderAccounts(root) {
       );
       return;
     }
+    const count = worker.activeSessions || 0;
     workerBox.replaceChildren(
       h(
         "div",
         { class: "flex flex-wrap items-center gap-3" },
         statusBadge(worker.authorized ? "online" : worker.configured ? "offline" : "unknown"),
-        h("span", { class: "text-[12px] text-mist-300" }, worker.authorized ? `Đã đăng nhập: ${worker.username || "tài khoản"}` : "Chưa đăng nhập Telegram"),
-        !worker.configured
-          ? h("span", { class: "chip border-warn-400/40 bg-warn-400/10 text-warn-400" }, "Thiếu API ID/Hash")
-          : null,
+        h(
+          "span",
+          { class: "text-[12px] text-mist-300" },
+          count
+            ? `${count} phiên đang đăng nhập`
+            : worker.configured
+              ? "Chưa có tài khoản nào đăng nhập"
+              : "Chưa cấu hình API ID/Hash",
+        ),
       ),
       worker.lastError ? h("p", { class: "mt-2 text-[11px] text-warn-400" }, worker.lastError) : null,
     );
@@ -111,6 +231,13 @@ export async function renderAccounts(root) {
                 .filter(Boolean)
                 .join(" · "),
             ),
+            account.live
+              ? h(
+                  "p",
+                  { class: "mt-0.5 text-[10px] text-accent-300" },
+                  account.authorized ? "Phiên đang hoạt động" : "Phiên chưa đăng nhập",
+                )
+              : null,
             proxyRow(account),
           ),
           statusBadge(account.status),
@@ -355,6 +482,7 @@ function openLoginDialog(onDone) {
   const body = h(
     "div",
     { class: "space-y-3" },
+    h("p", { class: "text-[12px] text-mist-400" }, "Mỗi tài khoản đăng nhập vào một phiên riêng, bạn có thể thêm nhiều tài khoản cùng lúc."),
     field({ label: "Tên tài khoản", control: nameInput, hint: "Dùng để phân biệt nhiều tài khoản." }),
     field({ label: "Số điện thoại", control: phoneInput, hint: "Bao gồm mã quốc gia, ví dụ +84912345678." }),
     errorBox,

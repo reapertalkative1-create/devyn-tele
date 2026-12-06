@@ -516,6 +516,70 @@ func TestCheckProxiesRejectsEmptyAndOversized(t *testing.T) {
 	}
 }
 
+func TestSaveCredentialsValidatesAndPersists(t *testing.T) {
+	var gotPath, gotBody string
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.Method + " " + r.URL.Path
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if r.Method == http.MethodPut {
+			raw, _ := json.Marshal(body)
+			gotBody = string(raw)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"configured": true, "apiId": body["apiId"], "apiHash": "abcd****wxyz",
+			"source": "saved", "fromEnv": false,
+		})
+	}))
+	defer worker.Close()
+
+	srv, db := newServer(t, worker.URL)
+	client := login(t, srv.URL)
+
+	cases := []struct {
+		name    string
+		payload map[string]any
+		want    int
+	}{
+		{"zero id", map[string]any{"apiId": 0, "apiHash": "0123456789abcdef0123456789abcdef"}, http.StatusBadRequest},
+		{"short hash", map[string]any{"apiId": 123, "apiHash": "abcd"}, http.StatusBadRequest},
+		{"non hex", map[string]any{"apiId": 123, "apiHash": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"}, http.StatusBadRequest},
+		{"ok", map[string]any{"apiId": 123, "apiHash": "0123456789ABCDEF0123456789abcdef"}, http.StatusOK},
+	}
+	for _, tc := range cases {
+		status, body := doJSON(t, client, http.MethodPost, srv.URL+"/api/worker/credentials", tc.payload)
+		if status != tc.want {
+			t.Fatalf("%s: status = %d (want %d) body=%v", tc.name, status, tc.want, body)
+		}
+	}
+
+	if gotPath != "PUT /config" {
+		t.Fatalf("worker path = %q", gotPath)
+	}
+	if !strings.Contains(gotBody, "0123456789ABCDEF0123456789abcdef") {
+		t.Fatalf("worker body missing hash: %s", gotBody)
+	}
+
+	id, ok, err := db.GetSetting(context.Background(), "telegram_api_id")
+	if err != nil || !ok || id != "123" {
+		t.Fatalf("stored api id = %q ok=%v err=%v", id, ok, err)
+	}
+	hash, ok, err := db.GetSetting(context.Background(), "telegram_api_hash")
+	if err != nil || !ok || hash == "" {
+		t.Fatalf("stored api hash = %q ok=%v err=%v", hash, ok, err)
+	}
+}
+
+func TestSaveCredentialsFailsWhenWorkerDown(t *testing.T) {
+	srv, _ := newServer(t, "http://127.0.0.1:1")
+	client := login(t, srv.URL)
+	status, _ := doJSON(t, client, http.MethodPost, srv.URL+"/api/worker/credentials",
+		map[string]any{"apiId": 123, "apiHash": "0123456789abcdef0123456789abcdef"})
+	if status != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502", status)
+	}
+}
+
 func TestStaticSPAFallback(t *testing.T) {
 	srv, _ := newServer(t, "http://127.0.0.1:1")
 	resp, err := http.Get(srv.URL + "/dashboard")
