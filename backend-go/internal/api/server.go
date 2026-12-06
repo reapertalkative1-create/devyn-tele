@@ -94,6 +94,9 @@ func (s *Server) Handler() http.Handler {
 		if clean != "" && !strings.Contains(clean, ".") {
 			r.URL.Path = "/index.html"
 		}
+		// Source edits must show up on the next reload during normal use, so
+		// browsers revalidate instead of serving a stale cached module.
+		w.Header().Set("Cache-Control", "no-cache")
 		static.ServeHTTP(w, r)
 	})
 
