@@ -12,6 +12,14 @@ const STRENGTH = {
 
 const MAX_PROXIES = 10000;
 
+// A dead proxy costs a full 8s timeout, so a single request over a large list
+// leaves the UI blank for minutes. Checks run in batches sized to the backend
+// concurrency cap so each batch resolves in one timeout window, and results
+// plus the progress bar update as every batch lands.
+const BATCH_SIZE = 32;
+const BATCH_CONCURRENCY = 32;
+const PARALLEL_BATCHES = 6;
+
 /**
  * Bulk proxy workspace, embedded inside the Accounts "Kiểm tra proxy" dialog.
  *
@@ -85,6 +93,24 @@ export function createProxyPanel() {
     "Kiểm tra tất cả",
   );
 
+  const progressFill = h("div", {
+    class: "h-1.5 w-0 rounded-full bg-accent-500 transition-[width] duration-200",
+  });
+  const progressTrack = h("div", { class: "hidden h-1.5 overflow-hidden rounded-full bg-ink-800" }, progressFill);
+  const progressLabel = h("p", { class: "hidden text-[11px] text-mist-400" });
+
+  const setProgress = (done, total) => {
+    if (!total) {
+      progressTrack.classList.add("hidden");
+      progressLabel.classList.add("hidden");
+      return;
+    }
+    progressTrack.classList.remove("hidden");
+    progressLabel.classList.remove("hidden");
+    progressFill.style.width = `${Math.round((done / total) * 100)}%`;
+    progressLabel.textContent = `Đang kiểm tra ${done.toLocaleString("vi-VN")}/${total.toLocaleString("vi-VN")} proxy…`;
+  };
+
   dedupeToggle.addEventListener("change", () => {
     state.dedupe = dedupeToggle.checked;
   });
@@ -145,6 +171,8 @@ export function createProxyPanel() {
         removeDeadBtn,
         h("div", { class: "ml-auto" }, checkBtn),
       ),
+      progressTrack,
+      progressLabel,
     ),
     listBox,
   );
@@ -239,18 +267,49 @@ export function createProxyPanel() {
     state.checking = true;
     checkBtn.disabled = true;
     checkBtn.replaceChildren(spinner("size-4"), "Đang kiểm tra…");
+    clearAllBtnDisabled(true);
+
+    const total = state.rows.length;
+    let done = 0;
+    let alive = 0;
+    let dead = 0;
+    const started = performance.now();
+
+    state.rows = state.rows.map((row) => ({ ...row, result: null, strength: "pending" }));
+    paintStats();
+    paintRows();
+    setProgress(0, total);
+
+    const batches = [];
+    for (let start = 0; start < total; start += BATCH_SIZE) {
+      batches.push({ start, rows: state.rows.slice(start, start + BATCH_SIZE) });
+    }
+
     try {
-      const { results, alive, dead, total, elapsedMs } = await api.checkProxies(
-        state.rows.map((row) => row.url),
-      );
-      state.rows = state.rows.map((row, index) => ({
-        ...row,
-        result: results[index]?.result || null,
-        strength: results[index]?.strength || "dead",
-      }));
-      state.elapsedMs = elapsedMs;
-      paintStats();
-      paintRows();
+      const queue = [...batches];
+      const worker = async () => {
+        while (queue.length) {
+          const batch = queue.shift();
+          const { results } = await api.checkProxies(
+            batch.rows.map((row) => row.url),
+            BATCH_CONCURRENCY,
+          );
+          results.forEach((entry, offset) => {
+            const row = state.rows[batch.start + offset];
+            if (!row) return;
+            row.result = entry?.result || null;
+            row.strength = entry?.strength || "dead";
+            if (row.strength === "dead") dead++;
+            else alive++;
+          });
+          done += batch.rows.length;
+          state.elapsedMs = Math.round(performance.now() - started);
+          setProgress(done, total);
+          paintStats();
+          if (state.filter !== "dup") paintRows();
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(PARALLEL_BATCHES, batches.length) }, worker));
       toast(`${alive} proxy sống · ${dead} proxy die`, alive ? "success" : "warn");
     } catch (error) {
       toast(error.message, "error");
@@ -258,6 +317,16 @@ export function createProxyPanel() {
       state.checking = false;
       checkBtn.disabled = false;
       checkBtn.replaceChildren(h("span", { html: icon("play", "size-4") }), "Kiểm tra tất cả");
+      clearAllBtnDisabled(false);
+      setProgress(0, 0);
+      paintStats();
+      paintRows();
+    }
+  };
+
+  const clearAllBtnDisabled = (disabled) => {
+    for (const button of [loadBtn, dedupeBtn, clearBtn, removeDeadBtn, importBtn]) {
+      button.disabled = disabled;
     }
   };
 
