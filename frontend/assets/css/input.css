@@ -111,6 +111,15 @@
     font-size: 13px;
     letter-spacing: 0.24em;
   }
+  .logo-tile {
+    position: relative;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .logo-tile > svg {
+    display: block;
+    filter: drop-shadow(0 0 8px rgb(52 211 153 / 0.35));
+  }
   .logo-glow {
     box-shadow:
       0 0 0 1px rgb(16 185 129 / 0.16),

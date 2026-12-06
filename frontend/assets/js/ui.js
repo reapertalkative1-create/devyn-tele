@@ -50,6 +50,14 @@ function appendChildren(el, children) {
   }
 }
 
+/**
+ * Devyn mark: an octagonal tile with a mint hairline rim and a faceted
+ * paper-plane glyph, matching the brand lockup at every size.
+ */
+export function logoMark(cls = "size-8") {
+  return `<svg class="${cls}" viewBox="0 0 32 32" fill="none" aria-hidden="true"><defs><linearGradient id="dvTile" x1="7" y1="1" x2="26" y2="31" gradientUnits="userSpaceOnUse"><stop stop-color="#0b3829"/><stop offset="1" stop-color="#05130e"/></linearGradient><linearGradient id="dvPlane" x1="9" y1="5" x2="25" y2="22" gradientUnits="userSpaceOnUse"><stop stop-color="#a7f3cd"/><stop offset="1" stop-color="#34d399"/></linearGradient></defs><path d="M9.2.6h13.6l8.6 8.6v13.6l-8.6 8.6H9.2L.6 22.8V9.2z" fill="url(#dvTile)" stroke="#34d399" stroke-opacity=".34"/><path d="M22 2 11 13M22 2l-7 20-4-9-9-4z" transform="translate(7.75 7.75) scale(.66)" stroke="url(#dvPlane)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+
 /** Inline SVG icon markup. */
 export function icon(name, cls = "size-4") {
   const path = PATHS[name] || PATHS.dashboard;
