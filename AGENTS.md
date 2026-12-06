@@ -56,10 +56,12 @@ Frontend không có build step cho JS: sửa file là chạy. Chỉ CSS cần `b
 
 - **Go**: `internal/*` không import `cmd/*`. Handler trả JSON `{code, message}` cho lỗi; `writeError` và `workerError` lo mapping. Đừng để lộ chi tiết worker ra client.
 - **SQLite**: thêm cột phải cập nhật cả `CREATE TABLE` lẫn câu `SELECT`/`INSERT` tương ứng — thiếu một chỗ sẽ làm test store fail. Cột thêm sau release đầu phải có entry trong `DB.migrate()` (`ALTER TABLE ... ADD COLUMN`, bỏ qua lỗi duplicate column) để DB cũ vẫn mở được.
-- **Proxy**: mọi đường dẫn proxy do người dùng nhập phải đi qua `proxycheck.NormalizeLine` / `ParseList` / `ParseLines` trước khi kiểm tra; `CheckMany` đã tự chuẩn hoá. Không tự viết lại logic parse host:port ở nơi khác. Kiểm tra phải là handshake thật (SOCKS5/HTTP CONNECT tới `api.telegram.org:443`), không chỉ `net.Dial` tới cổng proxy. Kiểm tra hàng loạt nằm trong dialog ở trang Accounts (`createProxyPanel`), không tạo trang riêng; trần 10.000 proxy/lần ở cả `maxProxyBatch` (Go) và `MAX_PROXIES` (JS).
+- **Proxy**: mọi đường dẫn proxy do người dùng nhập phải đi qua `proxycheck.NormalizeLine` / `ParseList` / `ParseLines` trước khi kiểm tra; `CheckMany` đã tự chuẩn hoá. Không tự viết lại logic parse host:port ở nơi khác. Kiểm tra phải là handshake thật (SOCKS5/HTTP CONNECT tới `api.telegram.org:443`), không chỉ `net.Dial` tới cổng proxy. Kiểm tra hàng loạt nằm trong dialog ở trang Accounts (`createProxyPanel`), không tạo trang riêng; trần 10.000 proxy/lần ở cả `maxProxyBatch` (Go) và `MAX_PROXIES` (JS). Tra khu vực phải qua `GeoClient.LookupMany` (lô 100 IP/request, có cache) — đừng gọi một request cho mỗi proxy, sẽ đụng giới hạn tần suất và mất khu vực của proxy chậm.
 - **Tailwind**: không `@apply` một class tự định nghĩa (gây "Cannot apply unknown utility class"). Chỉ `@apply` utility có sẵn; component tự viết bằng CSS thường hoặc dùng class trong HTML.
 - **JS view**: mỗi view export `renderX(root)` trả về cleanup (hoặc `() => {}`). Dùng `h()` từ `ui.js`, `toast()` để báo, `state` từ `store.js`. Panel nhúng trong dialog (ví dụ kiểm tra proxy hàng loạt) export `createXPanel()` trả về element, không đăng ký route hay mục NAV.
 - **Drawer mobile**: luôn dùng `openDrawer()` / `closeDrawer()` trong `app.js`; `route()` tự đóng drawer. Đừng toggle class `-translate-x-full` rải rác.
+- **File tĩnh**: handler gửi `Cache-Control: no-cache` vì frontend không có build step cho JS. Giữ header này, nếu không sửa JS sẽ không thấy cho tới khi người dùng hard refresh.
+- **Tailwind arbitrary value**: tránh hàm CSS như `min(96vw,80rem)` trong class — Tailwind bỏ qua và không sinh CSS, khiến element tràn viền. Dùng giá trị đơn giản như `max-w-[80rem]`.
 - Không thêm comment vào code trừ khi được yêu cầu.
 
 ## Kiểm thử

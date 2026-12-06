@@ -90,12 +90,13 @@ Bấm **Kiểm tra proxy** ở thanh công cụ Accounts để mở bảng kiể
 
 - **Nạp danh sách**: dán trực tiếp hoặc **Nhập file .txt** (nút xuất file nằm ngay cạnh). Chấp nhận `host:port`, `host:port:user:pass`, `user:pass@host:port` và URL đầy đủ; dòng có `#` coi như chú thích, dòng trống bỏ qua. Giới hạn 10.000 proxy mỗi lần.
 - **Lọc trùng**: bật sẵn khi nạp (so sánh theo dạng chuẩn hoá nên `1.1.1.1:1080` và `socks5://1.1.1.1:1080` là một), hoặc bấm nút **Lọc trùng** để gộp các dòng lặp đang có.
-- **Kiểm tra tất cả**: chạy song song tới `api.telegram.org:443`. Mỗi dòng hiện **ping (ms)**, **quốc gia** (cờ + tên + ISP), **độ mạnh** và thông điệp dễ hiểu cho người dùng.
+- **Kiểm tra tất cả**: chạy song song tới `api.telegram.org:443`, chia lô 32 proxy/lô với 6 lô song song nên kết quả và thanh tiến trình hiện dần thay vì chờ cả danh sách. Mỗi dòng hiện **ping (ms)**, **quốc gia** (cờ + tên + thành phố + ISP), **độ mạnh** và thông điệp dễ hiểu cho người dùng.
 - **Độ mạnh**: `Mạnh` ≤ 400 ms, `Trung bình` ≤ 900 ms, `Yếu` > 900 ms, `Die` khi không kết nối được.
-- **Quốc gia**: tra qua ip-api.com (có cache theo IP, tạm dừng 90 giây khi bị giới hạn); IP nội bộ/loopback hiện là "Nội bộ" 🏠. Không có mạng thì ô quốc gia để trống, không làm hỏng kết quả kiểm tra.
+- **Quốc gia**: tra qua ip-api.com theo lô 100 IP/request, cache theo IP nên proxy chậm vẫn có khu vực và danh sách lớn không bị giới hạn tần suất; IP nội bộ/loopback hiện là "Nội bộ" 🏠. Không có mạng thì ô quốc gia hiện "Không rõ", không làm hỏng kết quả kiểm tra.
 - **Loại bỏ proxy die**: xoá mọi dòng `Die` khỏi danh sách hiện tại.
 - **Xuất file**: tải `devyn-proxies-alive-YYYYMMDD-HHMM.txt` hoặc `...-dead-...txt`, mỗi dòng một proxy dạng chuẩn hoá.
-- Bốn ô **Tổng / Sống / Die / Đã lọc trùng** ở đầu bảng vừa là số liệu vừa là bộ lọc: bấm **Tổng**, **Sống** hoặc **Die** để chỉ xem nhóm tương ứng.
+- **Xuất theo khu vực**: gom proxy sống theo quốc gia vào một file `devyn-proxies-theo-khu-vuc-YYYYMMDD-HHMM.txt`, mỗi nhóm có dòng tiêu đề `# Japan (JP) — 12 proxy`.
+- Bốn ô **Tổng / Sống / Die / Đã lọc trùng** ở đầu bảng vừa là số liệu vừa là bộ lọc: bấm **Tổng**, **Sống**, **Die** hoặc **Đã lọc trùng** để chỉ xem nhóm tương ứng (ô lọc trùng liệt kê các dòng bị bỏ khi nạp).
 
 ## Biến môi trường
 
