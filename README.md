@@ -36,7 +36,7 @@ Script sẽ:
 
 Có hai cách, dùng cách nào cũng được:
 
-1. **Trong ứng dụng (khuyến nghị):** mở trang **Tài khoản** → thẻ **API ID / Hash** → dán `API ID` và `API Hash` → **Lưu**. Nhập một lần, hệ thống tự lưu và dùng cho mọi tài khoản.
+1. **Trong ứng dụng (khuyến nghị):** mở trang **Tài khoản** → bấm nút nhỏ **API ID / Hash** trên thanh công cụ → dán `API ID` và `API Hash` → **Lưu**. Nhập một lần, hệ thống tự lưu và dùng cho mọi tài khoản.
 2. **Qua `.env`:**
 
 ```ini

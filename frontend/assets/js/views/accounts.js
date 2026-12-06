@@ -6,11 +6,8 @@ import { createProxyPanel } from "./proxy-panel.js";
 
 export async function renderAccounts(root) {
   const listBox = h("div", { class: "space-y-2" }, skeleton(3));
-  const workerBox = h("div", { class: "text-[12px] text-mist-400" }, "Đang kiểm tra…");
-  const apiBox = h("div", { class: "text-[12px] text-mist-400" }, "Đang kiểm tra…");
   let accountsCache = [];
   let configCache = null;
-  let editingApi = false;
 
   const addBtn = h(
     "button",
@@ -25,6 +22,17 @@ export async function renderAccounts(root) {
     h("span", { html: icon("shield", "size-4") }),
     "Kiểm tra proxy",
   );
+
+  // Small API credentials indicator/button so the card grid stays free for
+  // the account list. Shows a dot when credentials are missing.
+  const apiBtn = h(
+    "button",
+    { class: "btn-ghost !px-2 !py-1.5 text-[12px]", onclick: () => openApiDialog(configCache) },
+    h("span", { html: icon("settings", "size-4") }),
+    "API ID / Hash",
+    h("span", { class: "size-1.5 rounded-full bg-ink-600", "aria-hidden": "true" }),
+  );
+  const apiDot = apiBtn.lastElementChild;
 
   root.append(
     h(
@@ -43,15 +51,10 @@ export async function renderAccounts(root) {
           "div",
           { class: "flex flex-wrap gap-2" },
           h("button", { class: "btn-ghost", onclick: () => load() }, h("span", { html: icon("refresh", "size-4") }), "Làm mới"),
+          apiBtn,
           proxyBtn,
           addBtn,
         ),
-      ),
-      h(
-        "div",
-        { class: "grid gap-4 xl:grid-cols-2" },
-        card({ title: "Worker", subtitle: "Trạng thái tích hợp Telegram", body: workerBox }),
-        card({ title: "API ID / Hash", subtitle: "Thông tin ứng dụng lấy từ my.telegram.org", body: apiBox }),
       ),
       card({ title: "Danh sách tài khoản", body: listBox }),
     ),
@@ -59,12 +62,10 @@ export async function renderAccounts(root) {
 
   const load = async () => {
     try {
-      const [accounts, worker, config] = await Promise.all([
+      const [accounts, config] = await Promise.all([
         api.accounts(),
-        api.workerStatus().catch(() => null),
         api.workerConfig().catch(() => null),
       ]);
-      paintWorker(worker?.worker);
       configCache = config?.config || null;
       paintConfig(configCache);
       accountsCache = accounts.accounts || [];
@@ -75,37 +76,15 @@ export async function renderAccounts(root) {
   };
 
   const paintConfig = (config) => {
-    if (editingApi) return;
-    if (!config) {
-      apiBox.replaceChildren(
-        h("p", { class: "text-danger-400" }, "Worker không phản hồi."),
-      );
-      return;
-    }
-    if (config.configured && config.source !== "none") {
-      const sourceLabel = config.source === "saved" ? "Đã lưu" : "Từ .env";
-      apiBox.replaceChildren(
-        h(
-          "div",
-          { class: "flex flex-wrap items-center gap-3" },
-          h("span", { class: "chip border-accent-600/40 bg-accent-500/10 text-accent-300" }, sourceLabel),
-          h("span", { class: "font-mono text-[12px] text-mist-300" }, `ID ${config.apiId}`),
-          h("span", { class: "font-mono text-[11px] text-ink-500" }, config.apiHash || "••••"),
-        ),
-        h("p", { class: "mt-2 text-[11px] text-ink-500" }, "Nhập một lần, hệ thống tự lưu và dùng cho mọi tài khoản."),
-        h(
-          "button",
-          { class: "btn-ghost mt-2 !px-2 !py-1 text-[11px]", onclick: () => startEditConfig(config) },
-          "Đổi",
-        ),
-      );
-      return;
-    }
-    startEditConfig(config);
+    const configured = Boolean(config?.configured && config.source !== "none");
+    apiBtn.title = configured
+      ? `API ID ${config.apiId} · ${config.source === "saved" ? "đã lưu" : "từ .env"}`
+      : "Chưa cấu hình API ID/Hash — bấm để nhập";
+    apiDot.classList.toggle("bg-accent-400", configured);
+    apiDot.classList.toggle("bg-warn-400", !configured);
   };
 
-  const startEditConfig = (config) => {
-    editingApi = true;
+  const openApiDialog = (config) => {
     const idInput = h("input", {
       class: "input-mono",
       placeholder: "12345678",
@@ -121,85 +100,53 @@ export async function renderAccounts(root) {
     });
     const errorBox = h("p", { class: "hidden text-[11px] text-danger-400" });
     const submit = h("button", { class: "btn-primary" }, "Lưu");
-    const cancel = config?.configured
-      ? h("button", { class: "btn-ghost", onclick: () => { editingApi = false; paintConfig(config); } }, "Hủy")
-      : null;
 
-    apiBox.replaceChildren(
+    const body = h(
+      "div",
+      { class: "space-y-3" },
       h(
-        "div",
-        { class: "space-y-3" },
-        h(
-          "p",
-          { class: "text-[12px] text-mist-400" },
-          "Tạo ứng dụng tại my.telegram.org → API development tools, rồi dán API ID và API Hash vào đây.",
-        ),
-        field({ label: "API ID", control: idInput }),
-        field({ label: "API Hash", control: hashInput, hint: "Chuỗi hex 32 ký tự." }),
-        errorBox,
-        h("div", { class: "flex items-center gap-2" }, submit, cancel),
+        "p",
+        { class: "text-[12px] text-mist-400" },
+        "Tạo ứng dụng tại my.telegram.org → API development tools, rồi dán API ID và API Hash vào đây. Nhập một lần, dùng cho mọi tài khoản.",
       ),
+      field({ label: "API ID", control: idInput }),
+      field({ label: "API Hash", control: hashInput, hint: "Chuỗi hex 32 ký tự." }),
+      errorBox,
     );
+
+    const dialog = modal({
+      title: "API ID / Hash",
+      body,
+      footer: [h("button", { class: "btn-ghost", onclick: () => dialog.close() }, "Hủy"), submit],
+    });
     idInput.focus();
+
+    const fail = (message) => {
+      errorBox.textContent = message;
+      errorBox.classList.remove("hidden");
+    };
 
     submit.addEventListener("click", async () => {
       errorBox.classList.add("hidden");
       const apiId = Number(idInput.value.trim());
       const apiHash = hashInput.value.trim();
-      if (!apiId || apiId <= 0) {
-        errorBox.textContent = "API ID phải là số dương";
-        errorBox.classList.remove("hidden");
-        return;
-      }
-      if (!/^[0-9a-fA-F]{16,64}$/.test(apiHash)) {
-        errorBox.textContent = "API Hash phải là chuỗi hex 32 ký tự";
-        errorBox.classList.remove("hidden");
-        return;
-      }
+      if (!apiId || apiId <= 0) return fail("API ID phải là số dương");
+      if (!/^[0-9a-fA-F]{16,64}$/.test(apiHash)) return fail("API Hash phải là chuỗi hex 32 ký tự");
       submit.disabled = true;
       submit.replaceChildren(spinner("size-4"), "Đang lưu…");
       try {
         const { config: saved } = await api.saveCredentials(apiId, apiHash);
-        editingApi = false;
         configCache = saved;
+        dialog.close();
         toast("Đã lưu API ID/Hash", "success");
         paintConfig(saved);
       } catch (error) {
-        errorBox.textContent = error.message;
-        errorBox.classList.remove("hidden");
+        fail(error.message);
       } finally {
         submit.disabled = false;
         submit.replaceChildren("Lưu");
       }
     });
-  };
-
-  const paintWorker = (worker) => {
-    if (!worker) {
-      workerBox.replaceChildren(
-        h("p", { class: "text-danger-400" }, "Worker không phản hồi."),
-        h("p", { class: "mt-1 text-[11px] text-ink-500" }, "Chạy start.bat để khởi động telegram-worker trên cổng 8090."),
-      );
-      return;
-    }
-    const count = worker.activeSessions || 0;
-    workerBox.replaceChildren(
-      h(
-        "div",
-        { class: "flex flex-wrap items-center gap-3" },
-        statusBadge(worker.authorized ? "online" : worker.configured ? "offline" : "unknown"),
-        h(
-          "span",
-          { class: "text-[12px] text-mist-300" },
-          count
-            ? `${count} phiên đang đăng nhập`
-            : worker.configured
-              ? "Chưa có tài khoản nào đăng nhập"
-              : "Chưa cấu hình API ID/Hash",
-        ),
-      ),
-      worker.lastError ? h("p", { class: "mt-2 text-[11px] text-warn-400" }, worker.lastError) : null,
-    );
   };
 
   const paintAccounts = (accounts) => {
