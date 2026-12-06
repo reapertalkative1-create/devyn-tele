@@ -67,6 +67,7 @@ stop.bat
 | --- | --- |
 | Dashboard | Thống kê tài khoản/kênh/job, trạng thái kết nối Telegram, nhật ký gần đây |
 | Accounts | Đăng nhập Telegram bằng số điện thoại (gửi mã → mã/2FA), đăng xuất, xem trạng thái; kiểm tra proxy SOCKS5/HTTP |
+| Proxies | Nạp danh sách proxy từ ô dán hoặc file .txt, lọc trùng, kiểm tra hàng loạt (ping, quốc gia, độ mạnh), loại bỏ proxy die, xuất file proxy sống/die |
 | Channels | Thêm @username / link t.me / link mời, tự resolve qua worker, kiểm tra lại, xóa |
 | Jobs | Tạo tác vụ chuyển tiếp (tin mới nhất hoặc theo ID), theo dõi tiến trình từng nhóm đích, hủy giữa chừng |
 | Logs | Nhật ký hệ thống có lọc theo mức |
@@ -83,6 +84,17 @@ Trang Accounts có nút **Kiểm tra proxy** (thanh công cụ) và nút khiên 
 - Kết quả gồm OK/thất bại, thời gian phản hồi (ms), độ trễ và thông điệp lỗi cụ thể (bị từ chối, cần xác thực, timeout…).
 - Kiểm tra gắn với một tài khoản sẽ lưu địa chỉ proxy và trạng thái `online`/`offline` vào tài khoản đó, hiển thị ngay dưới tên.
 - Đây là công cụ *kiểm tra*: phiên Telegram (Telethon) vẫn kết nối trực tiếp, chưa định tuyến qua proxy đã lưu.
+
+### Trang Proxies (kiểm tra hàng loạt)
+
+- **Nạp danh sách**: dán trực tiếp hoặc **Nhập file .txt**. Chấp nhận `host:port`, `host:port:user:pass`, `user:pass@host:port` và URL đầy đủ; dòng có `#` coi như chú thích, dòng trống bỏ qua.
+- **Lọc trùng**: bật sẵn khi nạp (so sánh theo dạng chuẩn hoá nên `1.1.1.1:1080` và `socks5://1.1.1.1:1080` là một), hoặc bấm nút **Lọc trùng** để gộp các dòng lặp đang có.
+- **Kiểm tra tất cả**: chạy song song (mặc định 12 luồng, tối đa 300 proxy/lần) tới `api.telegram.org:443`. Mỗi dòng hiện **ping (ms)**, **quốc gia** (cờ + tên + ISP), **độ mạnh** và thông điệp lỗi.
+- **Độ mạnh**: `Mạnh` ≤ 400 ms, `Trung bình` ≤ 900 ms, `Yếu` > 900 ms, `Die` khi không kết nối được.
+- **Quốc gia**: tra qua ip-api.com; IP nội bộ/loopback hiện là "Nội bộ" 🏠. Không có mạng thì ô quốc gia để trống, không làm hỏng kết quả kiểm tra.
+- **Loại bỏ proxy die**: xoá mọi dòng `Die` khỏi danh sách hiện tại.
+- **Xuất file**: tải `devyn-proxies-alive-YYYYMMDD-HHMM.txt` hoặc `...-dead-...txt`, mỗi dòng một proxy dạng chuẩn hoá.
+- Bộ lọc nhanh `Tất cả / Sống / Die / Chờ` kèm số lượng; mỗi dòng có nút xoá riêng.
 
 ## Biến môi trường
 
@@ -137,7 +149,7 @@ backend-go/
   internal/ratelimit/   giãn cách + trần/phút
   internal/tgworker/    HTTP client tới worker
   internal/peers/       parse tham chiếu kênh
-  internal/proxycheck/  kiểm tra proxy SOCKS5/HTTP tới Telegram
+  internal/proxycheck/  kiểm tra proxy SOCKS5/HTTP, bulk check, geo
   internal/integration/ test pipeline
 telegram-worker/
   devyn_worker/         aiohttp app + Telethon service

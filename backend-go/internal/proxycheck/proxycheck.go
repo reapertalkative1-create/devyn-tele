@@ -49,13 +49,14 @@ func (c Config) Addr() string { return net.JoinHostPort(c.Host, strconv.Itoa(c.P
 
 // Result is the outcome of a check, safe to return to the browser.
 type Result struct {
-	OK        bool   `json:"ok"`
-	Kind      Kind   `json:"kind"`
-	Host      string `json:"host"`
-	Port      int    `json:"port"`
-	Target    string `json:"target"`
-	LatencyMs int64  `json:"latencyMs"`
-	Message   string `json:"message"`
+	OK        bool     `json:"ok"`
+	Kind      Kind     `json:"kind"`
+	Host      string   `json:"host"`
+	Port      int      `json:"port"`
+	Target    string   `json:"target"`
+	LatencyMs int64    `json:"latencyMs"`
+	Message   string   `json:"message"`
+	Geo       *GeoInfo `json:"geo,omitempty"`
 }
 
 // Parse turns a user-entered proxy string into a Config.

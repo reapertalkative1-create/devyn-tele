@@ -146,7 +146,6 @@ func (d *DB) migrate() error {
 	}
 	return nil
 }
-
 // Close releases the database handle.
 func (d *DB) Close() error { return d.sql.Close() }
 

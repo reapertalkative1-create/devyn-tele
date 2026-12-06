@@ -13,31 +13,38 @@ import (
 	"devyn/backend/internal/auth"
 	"devyn/backend/internal/config"
 	"devyn/backend/internal/jobs"
+	"devyn/backend/internal/proxycheck"
 	"devyn/backend/internal/store"
 	"devyn/backend/internal/tgworker"
 )
 
 // Server wires HTTP handlers around the store, worker client and job runner.
 type Server struct {
-	cfg    *config.Config
-	db     *store.DB
-	worker *tgworker.Client
-	runner *jobs.Runner
-	auth   *auth.Service
-	log    *slog.Logger
-	start  time.Time
+	cfg     *config.Config
+	db      *store.DB
+	worker  *tgworker.Client
+	runner  *jobs.Runner
+	auth    *auth.Service
+	log     *slog.Logger
+	start   time.Time
+	checker *proxycheck.DefaultChecker
 }
 
 // New builds the API server.
 func New(cfg *config.Config, db *store.DB, worker *tgworker.Client, runner *jobs.Runner, logger *slog.Logger) *Server {
+	timeout := 8 * time.Second
+	if cfg.WorkerTimeout > 0 && cfg.WorkerTimeout < timeout {
+		timeout = cfg.WorkerTimeout
+	}
 	return &Server{
-		cfg:    cfg,
-		db:     db,
-		worker: worker,
-		runner: runner,
-		auth:   auth.NewService(cfg.SessionSecret, cfg.AdminUser, cfg.AdminPassword, cfg.SessionTTL),
-		log:    logger,
-		start:  time.Now(),
+		cfg:     cfg,
+		db:      db,
+		worker:  worker,
+		runner:  runner,
+		auth:    auth.NewService(cfg.SessionSecret, cfg.AdminUser, cfg.AdminPassword, cfg.SessionTTL),
+		log:     logger,
+		start:   time.Now(),
+		checker: proxycheck.NewChecker(timeout, proxycheck.NewGeoClient()),
 	}
 }
 
@@ -58,6 +65,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/accounts/login/code", s.withUser(s.handleLoginCode))
 	mux.HandleFunc("POST /api/accounts/login/password", s.withUser(s.handleLoginPassword))
 	mux.HandleFunc("POST /api/accounts/proxy/check", s.withUser(s.handleCheckAccountProxy))
+	mux.HandleFunc("POST /api/proxies/parse", s.withUser(s.handleParseProxies))
+	mux.HandleFunc("POST /api/proxies/check", s.withUser(s.handleCheckProxies))
 
 	mux.HandleFunc("GET /api/channels", s.withUser(s.handleListChannels))
 	mux.HandleFunc("POST /api/channels", s.withUser(s.handleCreateChannel))

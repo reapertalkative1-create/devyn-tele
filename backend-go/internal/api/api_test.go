@@ -435,6 +435,129 @@ func serveSOCKSOk(conn net.Conn) {
 	time.Sleep(30 * time.Millisecond)
 }
 
+func TestParseProxiesDedupesAndCounts(t *testing.T) {
+	srv, _ := newServer(t, "http://127.0.0.1:1")
+	client := login(t, srv.URL)
+
+	text := "1.1.1.1:1080\nsocks5://1.1.1.1:1080\n2.2.2.2:1080\njunk\n"
+	status, body := doJSON(t, client, http.MethodPost, srv.URL+"/api/proxies/parse",
+		map[string]any{"text": text})
+	if status != http.StatusOK {
+		t.Fatalf("status = %d body=%v", status, body)
+	}
+	stats := body["stats"].(map[string]any)
+	if stats["total"].(float64) != 4 || stats["unique"].(float64) != 2 ||
+		stats["duplicates"].(float64) != 1 || stats["invalid"].(float64) != 1 {
+		t.Fatalf("stats = %v", stats)
+	}
+	entries := body["entries"].([]any)
+	if len(entries) != 2 {
+		t.Fatalf("entries = %v", entries)
+	}
+	first := entries[0].(map[string]any)
+	if first["url"] != "socks5://1.1.1.1:1080" || first["original"] != "1.1.1.1:1080" {
+		t.Fatalf("first entry = %v", first)
+	}
+
+	// Every line is returned with validity and duplicate flags for the UI.
+	lines := body["lines"].([]any)
+	if len(lines) != 4 {
+		t.Fatalf("lines = %d, want 4", len(lines))
+	}
+	second := lines[1].(map[string]any)
+	if second["valid"] != true || second["duplicate"] != true || second["url"] != "socks5://1.1.1.1:1080" {
+		t.Fatalf("duplicate line = %v", second)
+	}
+	junk := lines[3].(map[string]any)
+	if junk["valid"] != false || junk["error"] == nil {
+		t.Fatalf("invalid line = %v", junk)
+	}
+}
+
+func TestCheckProxiesBulk(t *testing.T) {
+	srv, _ := newServer(t, "http://127.0.0.1:1")
+	client := login(t, srv.URL)
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go serveSOCKSOk(conn)
+		}
+	}()
+
+	alive := "socks5://" + listener.Addr().String()
+	status, body := doJSON(t, client, http.MethodPost, srv.URL+"/api/proxies/check",
+		map[string]any{"proxies": []string{alive, "socks5://127.0.0.1:1", "junk", alive}})
+	if status != http.StatusOK {
+		t.Fatalf("status = %d body=%v", status, body)
+	}
+	if body["total"].(float64) != 4 {
+		t.Fatalf("total = %v", body["total"])
+	}
+	if body["alive"].(float64) != 2 || body["dead"].(float64) != 2 {
+		t.Fatalf("alive/dead = %v/%v", body["alive"], body["dead"])
+	}
+
+	rows := body["results"].([]any)
+	if len(rows) != 4 {
+		t.Fatalf("rows = %d", len(rows))
+	}
+	first := rows[0].(map[string]any)
+	if first["strength"] != "strong" && first["strength"] != "medium" {
+		t.Fatalf("strength = %v", first["strength"])
+	}
+	result := first["result"].(map[string]any)
+	if !result["ok"].(bool) {
+		t.Fatalf("first result not ok: %v", result)
+	}
+	if result["geo"] == nil {
+		t.Fatalf("expected geo on successful check: %v", result)
+	}
+	geo := result["geo"].(map[string]any)
+	if geo["countryCode"] != "LO" {
+		t.Fatalf("loopback geo = %v", geo)
+	}
+
+	deadRow := rows[1].(map[string]any)
+	if deadRow["strength"] != "dead" {
+		t.Fatalf("dead row strength = %v", deadRow["strength"])
+	}
+	junkRow := rows[2].(map[string]any)
+	if junkRow["strength"] != "dead" {
+		t.Fatalf("invalid row strength = %v", junkRow["strength"])
+	}
+	if result := junkRow["result"].(map[string]any); result["kind"] != "invalid" {
+		t.Fatalf("junk kind = %v", result["kind"])
+	}
+}
+
+func TestCheckProxiesRejectsEmptyAndOversized(t *testing.T) {
+	srv, _ := newServer(t, "http://127.0.0.1:1")
+	client := login(t, srv.URL)
+
+	if status, _ := doJSON(t, client, http.MethodPost, srv.URL+"/api/proxies/check",
+		map[string]any{"proxies": []string{}}); status != http.StatusBadRequest {
+		t.Fatalf("empty status = %d, want 400", status)
+	}
+
+	many := make([]string, 301)
+	for i := range many {
+		many[i] = "1.1.1.1:1080"
+	}
+	if status, body := doJSON(t, client, http.MethodPost, srv.URL+"/api/proxies/check",
+		map[string]any{"proxies": many}); status != http.StatusBadRequest {
+		t.Fatalf("oversized status = %d body=%v, want 400", status, body)
+	}
+}
+
 func TestStaticSPAFallback(t *testing.T) {
 	srv, _ := newServer(t, "http://127.0.0.1:1")
 	resp, err := http.Get(srv.URL + "/dashboard")
