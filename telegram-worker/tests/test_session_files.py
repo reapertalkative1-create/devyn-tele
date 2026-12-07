@@ -1,0 +1,114 @@
+"""Tests for importing Telethon .session files from a directory."""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from devyn_worker.config import Settings
+from devyn_worker.errors import BadRequest
+from devyn_worker.telegram import (
+    TelethonService,
+    _is_file_lock,
+    _read_session_file,
+)
+
+
+def make_settings(tmp_path: Path) -> Settings:
+    return Settings(
+        addr="127.0.0.1:8090",
+        token="tok",
+        api_id=123,
+        api_hash="0123456789abcdef0123456789abcdef",
+        session_dir=tmp_path / "telegram-sessions",
+        max_targets=10,
+        default_delay_ms=10,
+    )
+
+
+def write_session(path: Path, *, version: int, key: bytes, extra_col: bool = False) -> None:
+    con = sqlite3.connect(path)
+    con.execute("create table version (version integer primary key)")
+    con.execute("insert into version values (?)", (version,))
+    if extra_col:
+        con.execute(
+            """create table sessions (
+                dc_id integer primary key, server_address text, port integer,
+                auth_key blob, takeout_id integer, tmp_auth_key blob)"""
+        )
+    else:
+        con.execute(
+            """create table sessions (
+                dc_id integer primary key, server_address text, port integer,
+                auth_key blob, takeout_id integer)"""
+        )
+    con.execute(
+        "insert into sessions(dc_id, server_address, port, auth_key) values (?,?,?,?)",
+        (5, "91.108.56.156", 443, key),
+    )
+    con.commit()
+    con.close()
+
+
+def test_is_file_lock_matches_windows_winerror() -> None:
+    assert _is_file_lock(PermissionError("locked")) is True
+    exc = OSError("locked")
+    exc.winerror = 32  # type: ignore[attr-defined]
+    assert _is_file_lock(exc) is True
+    assert _is_file_lock(OSError("other")) is False
+
+
+def test_read_session_file_handles_newer_schema(tmp_path: Path) -> None:
+    key = bytes(range(256))
+    path = tmp_path / "new.session"
+    write_session(path, version=8, key=key, extra_col=True)
+
+    data = _read_session_file(path)
+
+    assert data == (5, "91.108.56.156", 443, key)
+
+
+def test_read_session_file_handles_older_schema(tmp_path: Path) -> None:
+    key = b"\x01" * 256
+    path = tmp_path / "old.session"
+    write_session(path, version=7, key=key)
+
+    assert _read_session_file(path) == (5, "91.108.56.156", 443, key)
+
+
+def test_read_session_file_rejects_non_session(tmp_path: Path) -> None:
+    path = tmp_path / "junk.session"
+    path.write_bytes(b"not sqlite")
+    assert _read_session_file(path) is None
+
+
+async def test_import_session_files_rejects_bad_directories(tmp_path: Path) -> None:
+    service = TelethonService(make_settings(tmp_path))
+
+    with pytest.raises(BadRequest):
+        await service.import_session_files("")
+    with pytest.raises(BadRequest):
+        await service.import_session_files("relative/path")
+    with pytest.raises(BadRequest):
+        await service.import_session_files(str(tmp_path / "missing"))
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    with pytest.raises(BadRequest):
+        await service.import_session_files(str(empty))
+
+
+async def test_import_session_files_reports_each_failure(tmp_path: Path) -> None:
+    service = TelethonService(make_settings(tmp_path))
+    folder = tmp_path / "sessions"
+    folder.mkdir()
+    (folder / "84900000003.session").write_bytes(b"not-a-real-session")
+
+    results = await service.import_session_files(str(folder))
+
+    assert len(results) == 1
+    assert results[0]["ok"] is False
+    assert results[0]["sessionId"] == "84900000003"
+    assert results[0]["error"]

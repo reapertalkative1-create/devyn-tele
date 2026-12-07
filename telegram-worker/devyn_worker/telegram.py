@@ -11,7 +11,6 @@ import json
 import logging
 import os
 import re
-import shutil
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -68,6 +67,59 @@ def _translate(exc: Exception) -> Exception:
         return BadRequest("API ID/Hash không hợp lệ")
     log.warning("unmapped telegram error %s: %s", name, text)
     return TelegramUnavailable(f"Lỗi Telegram: {text[:200]}")
+
+
+def _is_file_lock(exc: BaseException) -> bool:
+    """Windows raises WinError 32/33 when a SQLite session file is still open."""
+    return isinstance(exc, PermissionError) or getattr(exc, "winerror", 0) in (32, 33)
+
+
+def _remove_quietly(path: Path, attempts: int = 5) -> bool:
+    """Delete a file, tolerating the short Windows window where SQLite still
+    holds the handle after the client disconnects."""
+    for i in range(attempts):
+        try:
+            path.unlink(missing_ok=True)
+            return True
+        except OSError:
+            if i == attempts - 1:
+                return False
+            time.sleep(0.05 * (i + 1))
+    return False
+
+
+def _read_session_file(src: Path) -> tuple[int, str, int, bytes] | None:
+    """Read dc id/address/port/auth key from a Telethon .session SQLite file.
+
+    Telethon bumps its on-disk schema between releases (v7 has five columns,
+    newer builds add tmp_auth_key), so opening the file with the installed
+    Telethon would fail. Reading the columns by name works for both and lets
+    us rebuild a session the current library can open.
+    """
+    import sqlite3
+
+    try:
+        uri = f"file:{src.as_posix()}?mode=ro"
+        con = sqlite3.connect(uri, uri=True, timeout=5)
+    except Exception:
+        return None
+    try:
+        row = con.execute(
+            "select dc_id, server_address, port, auth_key from sessions limit 1"
+        ).fetchone()
+    except Exception:
+        return None
+    finally:
+        try:
+            con.close()
+        except Exception:  # pragma: no cover - best effort
+            pass
+    if not row:
+        return None
+    dc_id, address, port, key = row
+    if not key or not address or not dc_id:
+        return None
+    return int(dc_id), str(address), int(port or 443), bytes(key)
 
 
 def _credentials_path(settings: Settings) -> Path:
@@ -476,16 +528,31 @@ class TelethonService:
         cap = max(1, min(int(limit or 500), 1000))
         results = []
         for src in files[:cap]:
-            results.append(await self._import_session_file(src))
+            try:
+                results.append(await self._import_session_file(src))
+            except Exception as exc:  # pragma: no cover - one bad file must not stop the batch
+                log.warning("cannot import session file %s: %s", src, exc)
+                results.append(
+                    {
+                        "sessionId": src.stem,
+                        "source": str(src),
+                        "ok": False,
+                        "authorized": False,
+                        "username": "",
+                        "userId": 0,
+                        "phone": src.stem,
+                        "error": _translate(exc).message[:300],
+                    }
+                )
         log.info("telegram imported %d/%d session files from %s", sum(r["ok"] for r in results), len(results), raw)
         return results
 
     async def _import_session_file(self, src: Path) -> dict[str, Any]:
-        sid = src.stem.strip()
-        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", sid):
-            sid = f"acct-{int(time.time() * 1000) % 10**10}"
+        base = src.stem.strip()
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", base):
+            base = f"acct-{int(time.time() * 1000) % 10**10}"
         entry: dict[str, Any] = {
-            "sessionId": sid,
+            "sessionId": base,
             "source": str(src),
             "ok": False,
             "authorized": False,
@@ -494,39 +561,70 @@ class TelethonService:
             "phone": src.stem.strip(),
             "error": "",
         }
-        dest = self._settings.session_dir / f"{sid}.session"
-        copied = False
-        try:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            if dest.resolve() != src.resolve() and not dest.exists():
-                shutil.copy2(src, dest)
-                copied = True
-                for suffix in ("-journal", "-wal", "-shm"):
-                    extra = Path(f"{src}{suffix}")
-                    if extra.is_file():
-                        shutil.copy2(extra, Path(f"{dest}{suffix}"))
-            client = await self._client_for(sid)
-            if not await client.is_user_authorized():
-                raise Unauthorized("Phiên không còn hiệu lực")
-            me = await client.get_me()
-        except Exception as exc:
-            await self._disconnect_session(sid)
-            if copied:
-                dest.unlink(missing_ok=True)
-            translated = exc if isinstance(exc, WorkerError) else None
-            if translated is None:
-                try:
-                    translated = _translate(exc)
-                except Exception:  # pragma: no cover - defensive
-                    translated = exc
-            entry["error"] = getattr(translated, "message", str(translated))[:300]
+
+        sid = base
+        if sid in self._clients or (self._settings.session_dir / f"{sid}.session").exists():
+            sid = self._fresh_session_id(base)
+
+        ok, error, me = await self._attach_session_file(src, sid)
+        if not ok and ("bị giữ" in error or "being used" in error):
+            sid = self._fresh_session_id(base)
+            ok, error, me = await self._attach_session_file(src, sid)
+        if not ok:
+            entry["error"] = error[:300]
             return entry
         phone = str(getattr(me, "phone", "") or "") or src.stem.strip()
         username = getattr(me, "username", "") or ""
         user_id = int(getattr(me, "id", 0) or 0)
         self._set_phase(sid, authorized=True, phone=phone, username=username, userId=user_id)
-        entry.update(ok=True, authorized=True, username=username, userId=user_id, phone=phone)
+        entry.update(
+            sessionId=sid, ok=True, authorized=True,
+            username=username, userId=user_id, phone=phone,
+        )
         return entry
+
+    async def _attach_session_file(self, src: Path, sid: str) -> tuple[bool, str, Any]:
+        """Create a worker session *sid* from the auth key inside *src*."""
+        dest = self._settings.session_dir / f"{sid}.session"
+        try:
+            data = _read_session_file(src)
+            if data is None:
+                raise BadRequest("File không phải session Telethon hợp lệ")
+            dc_id, address, port, key = data
+            from telethon.crypto import AuthKey
+
+            await self._disconnect_session(sid)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if dest.exists():
+                if not _remove_quietly(dest, attempts=10):
+                    raise BadRequest(f"File session đang bị giữ bởi tiến trình khác: {dest.name}")
+            client = self._new_client(sid)
+            self._clients[sid] = client
+            session = getattr(client, "session", None)
+            if session is not None:
+                session.set_dc(dc_id, address, port)
+                session.auth_key = AuthKey(key)
+                session.save()
+            await client.connect()
+            if not await client.is_user_authorized():
+                raise Unauthorized("Phiên không còn hiệu lực")
+            return True, "", await client.get_me()
+        except Exception as exc:
+            await self._disconnect_session(sid)
+            for suffix in ("", "-journal", "-wal", "-shm"):
+                _remove_quietly(Path(f"{dest}{suffix}"), attempts=10)
+            if isinstance(exc, WorkerError):
+                return False, exc.message, None
+            translated = _translate(exc)
+            return False, getattr(translated, "message", str(translated)), None
+
+    def _fresh_session_id(self, base: str) -> str:
+        stem = base[:48].rstrip("._-") or "acct"
+        for _ in range(6):
+            sid = f"{stem}-{int(time.time() * 1000) % 10**9}"
+            if sid not in self._clients and not (self._settings.session_dir / f"{sid}.session").exists():
+                return sid
+        return f"acct-{time.time_ns() % 10**12}"
 
     async def send_code(self, phone: str, session_id: str) -> AuthState:
         phone = (phone or "").strip()
