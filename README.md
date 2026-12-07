@@ -69,7 +69,7 @@ stop.bat
 | Trang | Chức năng |
 | --- | --- |
 | Dashboard | Thống kê tài khoản/job, trạng thái kết nối Telegram, nhật ký gần đây |
-| Accounts | Thêm nhiều tài khoản Telegram: đăng nhập bằng số điện thoại (mã → 2FA), **nhập cả thư mục chứa file `.session`** (Telethon) hoặc **dán nhiều session string (SS)** mỗi dòng một cái; mỗi tài khoản một phiên riêng chạy song song; đăng xuất, xem trạng thái; kiểm tra proxy SOCKS5/HTTP đơn lẻ hoặc hàng loạt |
+| Accounts | Thêm nhiều tài khoản Telegram: đăng nhập bằng số điện thoại (mã → 2FA), **nhập cả thư mục chứa file `.session`** (Telethon — tự đổi sang session string, hiển thị/chép lại được) hoặc **dán nhiều session string (SS)** mỗi dòng một cái; mỗi tài khoản một phiên riêng chạy song song; đăng xuất, xem trạng thái; kiểm tra proxy SOCKS5/HTTP đơn lẻ hoặc hàng loạt |
 | Jobs | Tạo tác vụ chuyển tiếp (tin mới nhất hoặc theo ID), theo dõi tiến trình từng nhóm đích, hủy giữa chừng |
 | Logs | Nhật ký hệ thống có lọc theo mức |
 | Settings | Chỉnh giới hạn vận hành (nghỉ giây, số tin/phút), xem thông tin môi trường |

@@ -13,6 +13,7 @@ from devyn_worker.telegram import (
     TelethonService,
     _is_file_lock,
     _read_session_file,
+    _session_string,
 )
 
 
@@ -82,6 +83,33 @@ def test_read_session_file_rejects_non_session(tmp_path: Path) -> None:
     path = tmp_path / "junk.session"
     path.write_bytes(b"not sqlite")
     assert _read_session_file(path) is None
+
+
+def test_session_string_round_trips_through_telethon() -> None:
+    pytest.importorskip("telethon")
+    from telethon.sessions import StringSession
+
+    key = bytes((i * 7 + 3) % 256 for i in range(256))
+    encoded = _session_string(5, "91.108.56.156", 443, key)
+
+    assert encoded.startswith("1")
+    restored = StringSession(encoded)
+    assert restored.dc_id == 5
+    assert restored.server_address == "91.108.56.156"
+    assert restored.port == 443
+    assert restored.auth_key.key == key
+
+
+def test_session_string_supports_ipv6() -> None:
+    pytest.importorskip("telethon")
+    from telethon.sessions import StringSession
+
+    key = b"\x09" * 256
+    encoded = _session_string(2, "2001:67c:4e8:f002::a", 443, key)
+
+    restored = StringSession(encoded)
+    assert restored.server_address == "2001:67c:4e8:f002::a"
+    assert restored.auth_key.key == key
 
 
 async def test_import_session_files_rejects_bad_directories(tmp_path: Path) -> None:

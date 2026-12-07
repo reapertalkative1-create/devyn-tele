@@ -515,6 +515,9 @@ function openImportDialog(onDone) {
 function paintImportResult(box, result) {
   const imported = result.imported || [];
   const failed = result.failed || [];
+  const withStrings = [...imported, ...failed].filter((item) => item.sessionString);
+  const allStrings = withStrings.map((item) => item.sessionString).join("\n");
+
   box.replaceChildren(
     h(
       "div",
@@ -543,6 +546,46 @@ function paintImportResult(box, result) {
                 {},
                 `✗ ${item.index ? `dòng ${item.index}` : item.sessionId || item.source || "phiên"}: ${item.error}`,
               ),
+            ),
+          )
+        : null,
+      withStrings.length
+        ? h(
+            "div",
+            { class: "mt-3 space-y-2 border-t border-ink-700 pt-3" },
+            h(
+              "div",
+              { class: "flex items-center justify-between gap-2" },
+              h("p", { class: "text-mist-300" }, "Session string (SS) tương ứng, mỗi dòng một phiên:"),
+              h(
+                "button",
+                {
+                  class: "btn-ghost !px-2 !py-1 text-[11px]",
+                  onclick: async (event) => {
+                    const button = event.currentTarget;
+                    try {
+                      await navigator.clipboard.writeText(allStrings);
+                      button.textContent = "Đã chép";
+                      setTimeout(() => (button.textContent = "Chép tất cả SS"), 1500);
+                    } catch {
+                      toast("Trình duyệt không cho phép chép tự động", "error");
+                    }
+                  },
+                },
+                "Chép tất cả SS",
+              ),
+            ),
+            h("textarea", {
+              class: "input-mono h-24 w-full resize-y text-[10px] leading-relaxed",
+              readonly: "true",
+              spellcheck: "false",
+              value: allStrings,
+              onclick: (event) => event.currentTarget.select(),
+            }),
+            h(
+              "p",
+              { class: "text-[10px] text-ink-500" },
+              "Đây là StringSession chuẩn Telethon, dùng lại được ở máy khác hoặc dán lại vào ô session string.",
             ),
           )
         : null,

@@ -97,14 +97,15 @@ type AuthState struct {
 
 // SessionFileResult reports the outcome of importing one .session file.
 type SessionFileResult struct {
-	SessionID  string `json:"sessionId"`
-	Source     string `json:"source"`
-	OK         bool   `json:"ok"`
-	Authorized bool   `json:"authorized"`
-	Username   string `json:"username"`
-	UserID     int64  `json:"userId"`
-	Phone      string `json:"phone"`
-	Error      string `json:"error"`
+	SessionID     string `json:"sessionId"`
+	Source        string `json:"source"`
+	OK            bool   `json:"ok"`
+	Authorized    bool   `json:"authorized"`
+	Username      string `json:"username"`
+	UserID        int64  `json:"userId"`
+	Phone         string `json:"phone"`
+	SessionString string `json:"sessionString"`
+	Error         string `json:"error"`
 }
 
 // ImportSessionFilesResult aggregates the worker's bulk import response.

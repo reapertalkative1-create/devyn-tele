@@ -122,6 +122,17 @@ def _read_session_file(src: Path) -> tuple[int, str, int, bytes] | None:
     return int(dc_id), str(address), int(port or 443), bytes(key)
 
 
+def _session_string(dc_id: int, address: str, port: int, key: bytes) -> str:
+    """Encode dc/address/port/auth key as a Telethon StringSession string."""
+    import base64
+    import ipaddress
+    import struct
+
+    ip = ipaddress.ip_address(address).packed
+    payload = struct.pack(f">B{len(ip)}sH256s", int(dc_id), ip, int(port or 443), key)
+    return "1" + base64.urlsafe_b64encode(payload).decode("ascii")
+
+
 def _credentials_path(settings: Settings) -> Path:
     return settings.session_dir.parent / "telegram-credentials.json"
 
@@ -560,16 +571,25 @@ class TelethonService:
             "userId": 0,
             "phone": src.stem.strip(),
             "error": "",
+            "sessionString": "",
         }
+
+        data = _read_session_file(src)
+        if data is not None:
+            dc_id, address, port, key = data
+            try:
+                entry["sessionString"] = _session_string(dc_id, address, port, key)
+            except Exception:  # pragma: no cover - malformed address
+                entry["sessionString"] = ""
 
         sid = base
         if sid in self._clients or (self._settings.session_dir / f"{sid}.session").exists():
             sid = self._fresh_session_id(base)
 
-        ok, error, me = await self._attach_session_file(src, sid)
+        ok, error, me = await self._attach_session_file(src, sid, data)
         if not ok and ("bị giữ" in error or "being used" in error):
             sid = self._fresh_session_id(base)
-            ok, error, me = await self._attach_session_file(src, sid)
+            ok, error, me = await self._attach_session_file(src, sid, data)
         if not ok:
             entry["error"] = error[:300]
             return entry
@@ -583,11 +603,17 @@ class TelethonService:
         )
         return entry
 
-    async def _attach_session_file(self, src: Path, sid: str) -> tuple[bool, str, Any]:
+    async def _attach_session_file(
+        self,
+        src: Path,
+        sid: str,
+        data: tuple[int, str, int, bytes] | None = None,
+    ) -> tuple[bool, str, Any]:
         """Create a worker session *sid* from the auth key inside *src*."""
         dest = self._settings.session_dir / f"{sid}.session"
         try:
-            data = _read_session_file(src)
+            if data is None:
+                data = _read_session_file(src)
             if data is None:
                 raise BadRequest("File không phải session Telethon hợp lệ")
             dc_id, address, port, key = data

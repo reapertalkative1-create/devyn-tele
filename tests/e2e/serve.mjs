@@ -63,12 +63,15 @@ const workerServer = createServer((req, res) => {
       if (!String(body.directory || "").trim())
         return send(400, { code: "bad_request", message: "Đường dẫn thư mục trống" });
       const stamp = Date.now().toString(36);
+      const ss = `1${"A".repeat(350)}`;
       return send(200, {
         results: [
           { sessionId: `acct-dir-${stamp}`, source: `${body.directory}/84900000001.session`,
-            ok: true, authorized: true, username: "dir_user", userId: 10, phone: "84900000001", error: "" },
+            ok: true, authorized: true, username: "dir_user", userId: 10, phone: "84900000001",
+            sessionString: ss, error: "" },
           { sessionId: `acct-dead-${stamp}`, source: `${body.directory}/84900000002.session`,
-            ok: false, authorized: false, username: "", userId: 0, phone: "84900000002", error: "Phiên không còn hiệu lực" },
+            ok: false, authorized: false, username: "", userId: 0, phone: "84900000002",
+            sessionString: `1${"B".repeat(350)}`, error: "Phiên không còn hiệu lực" },
         ],
         imported: 1,
         failed: 1,

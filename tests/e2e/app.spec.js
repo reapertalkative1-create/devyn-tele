@@ -141,6 +141,8 @@ test.describe("Accounts", () => {
     await dialog.getByRole("button", { name: "Nhập session" }).click();
     await expect(dialog.getByText(/Thành công 1\/2/)).toBeVisible();
     await expect(dialog.getByText(/Phiên không còn hiệu lực/)).toBeVisible();
+    await expect(dialog.getByText(/Session string \(SS\) tương ứng/)).toBeVisible();
+    await expect(dialog.locator("textarea").last()).toHaveValue(/^1A+/);
     await dialog.getByRole("button", { name: "Đóng" }).last().click();
 
     const { accounts } = await (await page.request.get("/api/accounts")).json();

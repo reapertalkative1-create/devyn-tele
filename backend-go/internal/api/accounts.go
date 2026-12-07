@@ -228,12 +228,14 @@ func (s *Server) handleImportSessionDir(w http.ResponseWriter, r *http.Request, 
 		if !item.OK {
 			failed = append(failed, map[string]any{
 				"sessionId": item.SessionID, "source": item.Source, "error": item.Error,
+				"sessionString": item.SessionString,
 			})
 			continue
 		}
 		if _, seen := bySession[item.SessionID]; seen {
 			failed = append(failed, map[string]any{
 				"sessionId": item.SessionID, "source": item.Source, "error": "Phiên đã có trong danh sách",
+				"sessionString": item.SessionString,
 			})
 			continue
 		}
@@ -251,6 +253,7 @@ func (s *Server) handleImportSessionDir(w http.ResponseWriter, r *http.Request, 
 		if err != nil {
 			failed = append(failed, map[string]any{
 				"sessionId": item.SessionID, "source": item.Source, "error": err.Error(),
+				"sessionString": item.SessionString,
 			})
 			continue
 		}
@@ -258,6 +261,7 @@ func (s *Server) handleImportSessionDir(w http.ResponseWriter, r *http.Request, 
 		imported = append(imported, map[string]any{
 			"accountId": account.ID, "sessionId": item.SessionID,
 			"username": item.Username, "userId": item.UserID, "phone": item.Phone,
+			"sessionString": item.SessionString,
 		})
 	}
 	s.db.Log(r.Context(), "info", "account", "Đã nhập session từ thư mục", map[string]any{
