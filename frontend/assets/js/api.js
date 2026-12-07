@@ -55,6 +55,34 @@ async function request(method, path, body) {
   return payload;
 }
 
+async function requestUpload(path, file) {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  let response;
+  try {
+    response = await fetch(path, { method: "POST", credentials: "same-origin", body: form });
+  } catch {
+    throw new ApiError("Không kết nối được backend", { code: "network_error" });
+  }
+  const text = await response.text();
+  let payload = null;
+  if (text) {
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      payload = { error: { message: text } };
+    }
+  }
+  if (!response.ok) {
+    const detail = payload?.error || {};
+    throw new ApiError(
+      (typeof detail === "string" ? detail : detail.message) || `Tải tệp thất bại (${response.status})`,
+      { code: detail.code || "http_error", status: response.status, retryAfter: detail.retryAfter || 0 },
+    );
+  }
+  return payload;
+}
+
 export const api = {
   session: () => request("GET", "/api/auth/session"),
   login: (username, password) => request("POST", "/api/auth/login", { username, password }),
@@ -70,6 +98,7 @@ export const api = {
     request("POST", "/api/accounts/login/password", { accountId, sessionId, password }),
   importSessions: (payload) => request("POST", "/api/accounts/session/import", payload),
   importSessionDir: (payload) => request("POST", "/api/accounts/session/import-dir", payload),
+  importSessionUpload: (file) => requestUpload("/api/accounts/session/import-upload", file),
   importSessionDirStatus: (jobId) =>
     request("GET", `/api/accounts/session/import-dir/${encodeURIComponent(jobId)}`),
   checkProxy: (payload) => request("POST", "/api/accounts/proxy/check", payload),

@@ -58,6 +58,11 @@ class Settings:
     def configured(self) -> bool:
         return self.api_id > 0 and bool(self.api_hash)
 
+    @property
+    def upload_dir(self) -> Path:
+        path = self.session_dir.parent / "uploads"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
 
 def load_settings() -> Settings:
     root = Path(_env("DEVYN_ROOT", str(Path(__file__).resolve().parent.parent.parent))) 

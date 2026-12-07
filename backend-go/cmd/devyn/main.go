@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -21,6 +22,15 @@ import (
 func main() {
 	check := flag.Bool("check", false, "validate configuration and exit")
 	flag.Parse()
+
+	// Go already schedules goroutines across every core, but the default
+	// container-aware CPU quota can be wrong on Windows. GOMAXPROCS is set
+	// explicitly from the real core count so no core sits idle.
+	if os.Getenv("GOMAXPROCS") == "" {
+		if n := runtime.NumCPU(); n > 0 {
+			runtime.GOMAXPROCS(n)
+		}
+	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 

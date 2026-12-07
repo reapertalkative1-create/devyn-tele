@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"strings"
 	"time"
@@ -275,6 +276,73 @@ func (c *Client) ImportSessionFilesStatus(ctx context.Context, jobID string) (Im
 	var r ImportSessionFilesResult
 	err := c.do(ctx, http.MethodGet, "/sessions/import-files/"+jobID, nil, &r)
 	return r, err
+}
+
+// UploadSessionImport streams an archive or .txt file to the worker, which
+// extracts it and starts a bulk import job. The body is consumed once, so no
+// request timeouts are applied here beyond the context.
+func (c *Client) UploadSessionImport(ctx context.Context, fileName string, src io.Reader, contentType string) (ImportSessionFilesResult, error) {
+	var r ImportSessionFilesResult
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	pr, pw := io.Pipe()
+	writer := multipart.NewWriter(pw)
+	go func() {
+		part, err := writer.CreateFormFile("file", fileName)
+		if err != nil {
+			pw.CloseWithError(err)
+			return
+		}
+		if _, err := io.Copy(part, src); err != nil {
+			pw.CloseWithError(err)
+			return
+		}
+		if err := writer.Close(); err != nil {
+			pw.CloseWithError(err)
+			return
+		}
+		pw.Close()
+	}()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/sessions/import-upload", pr)
+	if err != nil {
+		return r, err
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	// Uploads and decompression can take minutes; the shared client timeout
+	// would cut the transfer, so use a transport-only client here.
+	upload := &http.Client{Transport: c.http.Transport}
+	resp, err := upload.Do(req)
+	if err != nil {
+		return r, &Error{Status: 0, Code: "worker_unreachable", Message: fmt.Sprintf("telegram worker unreachable: %v", err)}
+	}
+	defer resp.Body.Close()
+	payload, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return r, &Error{Status: 0, Code: "worker_read_error", Message: err.Error()}
+	}
+	if resp.StatusCode >= 400 {
+		apiErr := &Error{Status: resp.StatusCode}
+		var parsed struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(payload, &parsed) == nil {
+			apiErr.Code, apiErr.Message = parsed.Code, parsed.Message
+		}
+		if apiErr.Code == "" {
+			apiErr.Code = "worker_error"
+		}
+		return r, apiErr
+	}
+	if err := json.Unmarshal(payload, &r); err != nil {
+		return r, err
+	}
+	return r, nil
 }
 
 // SignIn submits the login code.

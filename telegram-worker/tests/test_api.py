@@ -55,7 +55,7 @@ class FakeService:
              "authorized": False, "username": "", "userId": 0, "phone": "sess-b", "error": "hết hiệu lực"},
         ]
 
-    async def start_import_session_files(self, directory: str, limit: int = 500) -> dict:
+    async def start_import_session_files(self, directory: str, limit: int = 1000, cleanup_path=None) -> dict:
         if not directory.strip():
             raise BadRequest("Đường dẫn thư mục trống")
         self.import_job_data = {
@@ -263,3 +263,24 @@ async def test_import_session_files(client: TestClient) -> None:
 
     bad = await client.post("/sessions/import-files", json={"directory": "  "}, headers=headers)
     assert bad.status == 400
+
+
+@pytest.mark.asyncio
+async def test_import_upload_accepts_multipart(client: TestClient) -> None:
+    from aiohttp import FormData
+
+    headers = {"Authorization": "Bearer secret"}
+    form = FormData()
+    form.add_field("file", b"PK\x03\x04payload", filename="bundle.zip", content_type="application/zip")
+    started = await client.post("/sessions/import-upload", data=form, headers=headers)
+    assert started.status == 200
+    body = await started.json()
+    assert body["jobId"] == "import-1"
+    assert body["fileName"] == "bundle.zip"
+
+
+@pytest.mark.asyncio
+async def test_import_upload_requires_file(client: TestClient) -> None:
+    headers = {"Authorization": "Bearer secret"}
+    response = await client.post("/sessions/import-upload", data={}, headers=headers)
+    assert response.status == 400

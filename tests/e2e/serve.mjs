@@ -30,7 +30,8 @@ const workerServer = createServer((req, res) => {
   req.on("end", () => {
     const raw = Buffer.concat(chunks).toString("utf8");
     let body = {};
-    if (raw) {
+    const isMultipart = String(req.headers["content-type"] || "").startsWith("multipart/");
+    if (raw && !isMultipart) {
       try {
         body = JSON.parse(raw);
       } catch (err) {
@@ -84,6 +85,25 @@ const workerServer = createServer((req, res) => {
         polls: 0,
       });
       return send(200, { jobId, status: "running", total: 2, done: 0 });
+    }
+    if (url.pathname === "/sessions/import-upload" && req.method === "POST") {
+      const match = /filename="([^"]+)"/.exec(raw);
+      const name = match ? match[1] : "upload.bin";
+      const stamp = Date.now().toString(36);
+      const jobId = `upload-${stamp}`;
+      importJobs.set(jobId, {
+        jobId,
+        status: "running",
+        total: 2,
+        done: 0,
+        imported: 0,
+        failed: 0,
+        results: [],
+        error: "",
+        polls: 0,
+        fromUpload: true,
+      });
+      return send(200, { jobId, status: "running", total: 2, done: 0, fileName: name });
     }
     const importPoll = url.pathname.match(/^\/sessions\/import-files\/([^/]+)$/);
     if (importPoll && req.method === "GET") {

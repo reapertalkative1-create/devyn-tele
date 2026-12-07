@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -210,6 +211,36 @@ func (s *Server) handleImportSessionDir(w http.ResponseWriter, r *http.Request, 
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"jobId": job.JobID, "status": job.Status, "total": job.Total, "done": 0,
+	})
+}
+
+// handleImportSessionUpload accepts an uploaded archive (.zip, .7z, .rar, .tar,
+// .gz, .bz2, .xz, .zst, .br) or .txt of session strings, forwards it to the
+// worker, and starts the same background job used by directory imports.
+func (s *Server) handleImportSessionUpload(w http.ResponseWriter, r *http.Request, _ string) {
+	// Uploads can be large, so the body is not buffered in memory: the
+	// multipart reader is streamed straight to the worker.
+	r.Body = http.MaxBytesReader(w, r.Body, 512<<20)
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "missing_file", "Chưa chọn tệp để nhập")
+		return
+	}
+	defer file.Close()
+
+	name := filepath.Base(header.Filename)
+	if name == "" || name == "." || name == string(filepath.Separator) {
+		name = "upload.bin"
+	}
+	ctx, cancel := s.uploadCtx(r)
+	defer cancel()
+	job, err := s.worker.UploadSessionImport(ctx, name, file, header.Header.Get("Content-Type"))
+	if err != nil {
+		s.workerError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"jobId": job.JobID, "status": job.Status, "total": job.Total, "done": 0, "fileName": name,
 	})
 }
 

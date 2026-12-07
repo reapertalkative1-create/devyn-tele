@@ -436,6 +436,20 @@ function openImportDialog(onDone) {
     autocomplete: "off",
     spellcheck: "false",
   });
+  const fileInput = h("input", {
+    type: "file",
+    class: "hidden",
+    accept: ".txt,.text,.csv,.list,.session,.zip,.7z,.rar,.tar,.gz,.tgz,.bz2,.tbz,.tbz2,.xz,.txz,.zst,.tzst,.zstd,.lzma,.br",
+    multiple: "true",
+  });
+  const fileLabel = h(
+    "label",
+    { class: "input-mono flex cursor-pointer items-center justify-between gap-2 text-mist-400" },
+    h("span", { class: "truncate" }, "Chọn file .txt SS hoặc file nén (.zip, .7z, .rar, .tar.gz, …)"),
+    h("span", { class: "chip shrink-0 border-ink-600 text-[11px] text-mist-300" }, "Chọn tệp"),
+  );
+  fileLabel.prepend(fileInput);
+  const fileHint = h("p", { class: "hidden text-[11px] text-accent-300" });
   const sessionArea = h("textarea", {
     class: "input-mono min-h-40 resize-y leading-relaxed",
     placeholder: "1BVtsOK4u...\n1BVtsOK5v...",
@@ -452,18 +466,32 @@ function openImportDialog(onDone) {
     h(
       "p",
       { class: "text-[12px] text-mist-400" },
-      "Nhập cả thư mục chứa nhiều file .session (Telethon) hoặc dán session string. Mỗi phiên được thêm thành một tài khoản riêng, đăng nhập song song.",
+      "Nhập thư mục hoặc tệp chứa nhiều session: file .session (Telethon), file .txt chứa session string, hoặc tệp nén bất kỳ định dạng (zip, 7z, rar, tar, gz, bz2, xz, zst, br). Mỗi phiên được thêm thành một tài khoản riêng, đăng nhập song song.",
     ),
     field({
-      label: "Thư mục file .session",
+      label: "Thư mục hoặc tệp (.session / .txt / tệp nén)",
       control: dirInput,
-      hint: "Đường dẫn tuyệt đối tới thư mục chứa các file .session. Ưu tiên hơn ô session string bên dưới nếu cả hai được nhập.",
+      hint: "Đường dẫn tuyệt đối tới thư mục, một file .session, file .txt hoặc tệp nén. Ưu tiên hơn các ô bên dưới.",
     }),
-    field({ label: "Session string (SS)", control: sessionArea, hint: "Mỗi dòng một SS. Bỏ trống nếu đã nhập thư mục." }),
+    field({
+      label: "Hoặc chọn tệp để tải lên",
+      control: fileLabel,
+      hint: "Chọn một hoặc nhiều tệp .txt / .session / tệp nén từ máy. Tệp sẽ được tải lên máy chủ và giải nén tự động.",
+    }),
+    fileHint,
+    field({ label: "Session string (SS)", control: sessionArea, hint: "Mỗi dòng một SS. Bỏ trống nếu đã nhập đường dẫn hoặc chọn tệp." }),
     errorBox,
     progress,
     resultBox,
   );
+
+  fileInput.addEventListener("change", () => {
+    const names = [...fileInput.files].map((f) => f.name);
+    fileHint.classList.toggle("hidden", !names.length);
+    fileHint.textContent = names.length
+      ? `Đã chọn ${names.length} tệp: ${names.slice(0, 3).join(", ")}${names.length > 3 ? "…" : ""}`
+      : "";
+  });
 
   const submit = h("button", { class: "btn-primary" }, "Nhập session");
 
@@ -484,18 +512,21 @@ function openImportDialog(onDone) {
     errorBox.classList.add("hidden");
     resultBox.classList.add("hidden");
     const directory = dirInput.value.trim();
+    const picked = [...fileInput.files];
     const lines = sessionArea.value
       .split("\n")
       .map((line) => line.trim())
       .filter(Boolean);
-    if (!directory && !lines.length) return fail("Chưa nhập thư mục hoặc session string");
+    if (!directory && !picked.length && !lines.length) {
+      return fail("Chưa nhập đường dẫn, chọn tệp hoặc dán session string");
+    }
     submit.disabled = true;
     submit.replaceChildren(spinner("size-4"), "Đang nhập…");
     try {
-      if (directory) {
+      if (directory || picked.length) {
         progress.classList.remove("hidden");
         progress.textContent = "Đang bắt đầu…";
-        await runDirImport(directory, { resultBox, fail, progress });
+        await runDirImport({ directory, files: picked, resultBox, fail, progress });
         onDone?.();
         return;
       }
@@ -519,23 +550,50 @@ function openImportDialog(onDone) {
     }
   });
 
-  async function runDirImport(directory, { resultBox, fail, progress }) {
-    const started = await api.importSessionDir({ directory });
-    const jobId = started.jobId;
-    if (!jobId) throw new Error("Worker không trả về mã tiến trình");
+  async function runDirImport({ directory, files, resultBox, fail, progress }) {
+    const started = [];
+    if (directory) started.push(await api.importSessionDir({ directory }));
+    for (const file of files) {
+      progress.textContent = `Đang tải lên ${file.name}…`;
+      started.push(await api.importSessionUpload(file));
+    }
+    const jobs = started.filter((item) => item?.jobId);
+    if (!jobs.length) throw new Error("Worker không trả về mã tiến trình");
+
+    const importedMap = new Map();
+    const failedMap = new Map();
     let rounds = 0;
     for (;;) {
-      const state = await api.importSessionDirStatus(jobId);
-      const done = state.done || 0;
-      const total = state.total || 0;
-      progress.textContent = `Đang kiểm tra phiên ${done}/${total}…`;
-      if (state.status !== "running") {
-        paintImportResult(resultBox, state);
+      let done = 0;
+      let total = 0;
+      let running = false;
+      for (const job of jobs) {
+        const state = await api.importSessionDirStatus(job.jobId);
+        if (state.status === "running") running = true;
+        total += state.total || 0;
+        done += state.done || 0;
+        for (const item of state.imported || []) {
+          importedMap.set(item.accountId || `s:${item.sessionId}`, item);
+        }
+        for (const item of state.failed || []) {
+          failedMap.set(`f:${item.sessionId || item.source}`, item);
+        }
+      }
+      const merged = {
+        status: running ? "running" : "completed",
+        done,
+        total: Math.max(total, done),
+        imported: [...importedMap.values()],
+        failed: [...failedMap.values()],
+      };
+      progress.textContent = `Đang kiểm tra phiên ${done}/${merged.total}…`;
+      if (!running) {
+        paintImportResult(resultBox, merged);
         resultBox.classList.remove("hidden");
-        const okCount = (state.imported || []).length;
+        const okCount = merged.imported.length;
         if (okCount) toast(`Đã thêm ${okCount} tài khoản`, "success");
-        if (!okCount) fail((state.failed?.[0]?.error) || "Không nhập được session nào");
-        return state;
+        if (!okCount) fail((merged.failed?.[0]?.error) || "Không nhập được session nào");
+        return merged;
       }
       rounds += 1;
       if (rounds > 1200) throw new Error("Tiến trình nhập quá lâu, thử lại sau");

@@ -151,6 +151,29 @@ test.describe("Accounts", () => {
     }
   });
 
+  test("tải lên tệp nén chứa session", async ({ page, isMobile }) => {
+    await nav(page, "Tài khoản", isMobile);
+    await page.getByRole("button", { name: "Nhập session (.session / SS)" }).click();
+    const dialog = page.getByRole("dialog");
+    const picker = dialog.locator('input[type="file"]');
+    await expect(picker).toHaveCount(1);
+    await picker.setInputFiles({
+      name: "sessions.zip",
+      mimeType: "application/zip",
+      buffer: Buffer.from("PK\x03\x04session-payload"),
+    });
+    await expect(dialog.getByText(/Đã chọn 1 tệp: sessions.zip/)).toBeVisible();
+    await dialog.getByRole("button", { name: "Nhập session" }).click();
+    await expect(dialog.getByText(/Thành công 1\/2/)).toBeVisible();
+    await expect(dialog.getByText(/Session string \(SS\) tương ứng/)).toBeVisible();
+    await dialog.getByRole("button", { name: "Đóng" }).last().click();
+
+    const { accounts } = await (await page.request.get("/api/accounts")).json();
+    for (const account of accounts.filter((a) => a.username === "dir_user")) {
+      await page.request.delete(`/api/accounts/${account.id}`);
+    }
+  });
+
   test("kiểm tra proxy báo lỗi khi địa chỉ sai", async ({ page, isMobile }) => {
     const dialog = await openProxyPanel(page, isMobile);
     await dialog.getByRole("textbox").first().fill("ftp://x:21");

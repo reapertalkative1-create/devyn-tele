@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hmac
 import logging
+import re
+from pathlib import Path
 from typing import Any
 
 from aiohttp import web
@@ -13,6 +15,12 @@ from .errors import BadRequest, WorkerError
 from .telegram import ForwardJob, TelegramService
 
 log = logging.getLogger("devyn.worker.api")
+
+
+def _safe_upload_name(raw: str) -> str:
+    name = Path(raw.replace("\\", "/")).name.strip()
+    name = re.sub(r"[^A-Za-z0-9_.\- ]+", "_", name).strip(". ")
+    return name[:180] or "upload.bin"
 
 
 def _json(payload: Any, status: int = 200) -> web.Response:
@@ -51,7 +59,7 @@ SERVICE_KEY: web.AppKey[TelegramService] = web.AppKey("service", TelegramService
 
 
 def create_app(settings: Settings, service: TelegramService) -> web.Application:
-    app = web.Application(client_max_size=256 * 1024)
+    app = web.Application(client_max_size=1024 * 1024 * 1024)
     app[SETTINGS_KEY] = settings
     app[SERVICE_KEY] = service
 
@@ -111,12 +119,42 @@ def create_app(settings: Settings, service: TelegramService) -> web.Application:
         data = await _body(request)
         job = await service.start_import_session_files(
             str(data.get("directory", "")),
-            _int(data, "limit", 500) or 500,
+            _int(data, "limit", 1000) or 1000,
         )
         return _json(job)
 
     async def import_session_files_status(request: web.Request) -> web.Response:
         return _json(service.import_job(request.match_info["jobId"]))
+
+    async def upload_import(request: web.Request) -> web.Response:
+        """Accept one uploaded file (archive or .txt) and start an import job."""
+        content_type = request.headers.get("Content-Type", "")
+        if not content_type.lower().startswith("multipart/"):
+            raise BadRequest("Cần gửi tệp dạng multipart/form-data")
+        reader = await request.multipart()
+        saved: Path | None = None
+        filename = ""
+        while True:
+            part = await reader.next()
+            if part is None:
+                break
+            if part.name not in ("file", "archive", "upload"):
+                await part.release()
+                continue
+            filename = _safe_upload_name(part.filename or "upload.bin")
+            if saved is not None:
+                await part.release()
+                continue
+            saved = settings.upload_dir / filename
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            with open(saved, "wb") as writer:
+                while chunk := await part.read_chunk(1 << 20):
+                    writer.write(chunk)
+        if saved is None:
+            raise BadRequest("Chưa gửi tệp nào")
+        job = await service.start_import_session_files(str(saved), 1000, cleanup_path=saved)
+        job["fileName"] = filename
+        return _json(job)
 
     async def send_code(request: web.Request) -> web.Response:
         data = await _body(request)
@@ -181,6 +219,7 @@ def create_app(settings: Settings, service: TelegramService) -> web.Application:
     app.router.add_get("/sessions", sessions)
     app.router.add_post("/sessions/import", add_session)
     app.router.add_post("/sessions/import-files", import_session_files)
+    app.router.add_post("/sessions/import-upload", upload_import)
     app.router.add_get("/sessions/import-files/{jobId}", import_session_files_status)
     app.router.add_post("/auth/send-code", send_code)
     app.router.add_post("/auth/sign-in", sign_in)

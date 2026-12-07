@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"mime"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -173,11 +175,11 @@ func TestCreateJobWithAccount(t *testing.T) {
 	}
 
 	status, body := doJSON(t, client, http.MethodPost, srv.URL+"/api/jobs", map[string]any{
-		"source":  "@src",
-		"targets": []string{"@a", "@b", "@a"},
-		"mode":    "last",
+		"source":    "@src",
+		"targets":   []string{"@a", "@b", "@a"},
+		"mode":      "last",
 		"fetchLast": 3,
-		"options": map[string]any{"delaySeconds": 2},
+		"options":   map[string]any{"delaySeconds": 2},
 	})
 	if status != http.StatusOK {
 		t.Fatalf("create job = %d %v", status, body)
@@ -775,6 +777,116 @@ func TestImportSessionDirRejectsEmptyDirectory(t *testing.T) {
 	client := login(t, srv.URL)
 	status, _ := doJSON(t, client, http.MethodPost, srv.URL+"/api/accounts/session/import-dir",
 		map[string]any{"directory": "   "})
+	if status != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", status)
+	}
+}
+
+func TestImportSessionUploadStartsJob(t *testing.T) {
+	var (
+		calls   int
+		seen    string
+		gotFile bool
+	)
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/sessions/import-upload" && r.Method == http.MethodPost:
+			calls++
+			mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if err != nil || mediaType != "multipart/form-data" {
+				http.Error(w, "bad content type", http.StatusBadRequest)
+				return
+			}
+			reader := multipart.NewReader(r.Body, params["boundary"])
+			part, err := reader.NextPart()
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			seen = part.FileName()
+			if raw, _ := io.ReadAll(part); len(raw) > 0 {
+				gotFile = true
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jobId": "import-up-1", "status": "running", "total": 3, "done": 0,
+			})
+		case r.URL.Path == "/sessions/import-files/import-up-1":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jobId": "import-up-1", "status": "completed", "done": 3, "total": 3,
+				"imported": 1, "failed": 0, "results": []map[string]any{{
+					"sessionId": "acct-txt", "source": "SS #1", "ok": true, "authorized": true,
+					"username": "txt_user", "userId": 21, "phone": "",
+					"sessionString": "1CCC", "error": "",
+				}},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer worker.Close()
+
+	srv, db := newServer(t, worker.URL)
+	client := login(t, srv.URL)
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("file", "sessions.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write([]byte("PK\x03\x04fake-zip")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/accounts/session/import-upload", &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	out := map[string]any{}
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	if out["jobId"] != "import-up-1" {
+		t.Fatalf("jobId = %v", out["jobId"])
+	}
+	if out["fileName"] != "sessions.zip" {
+		t.Fatalf("fileName = %v", out["fileName"])
+	}
+	if calls != 1 || seen != "sessions.zip" || !gotFile {
+		t.Fatalf("calls=%d name=%q gotFile=%v", calls, seen, gotFile)
+	}
+
+	status, polled := doJSON(t, client, http.MethodGet, srv.URL+"/api/accounts/session/import-dir/import-up-1", nil)
+	if status != http.StatusOK {
+		t.Fatalf("poll status = %d body=%v", status, polled)
+	}
+	if got := len(polled["imported"].([]any)); got != 1 {
+		t.Fatalf("imported = %d, want 1", got)
+	}
+	accounts, err := db.ListAccounts(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(accounts) != 1 || accounts[0].SessionID != "acct-txt" {
+		t.Fatalf("unexpected accounts: %+v", accounts)
+	}
+}
+
+func TestImportSessionUploadRejectsMissingFile(t *testing.T) {
+	srv, _ := newServer(t, "http://127.0.0.1:1")
+	client := login(t, srv.URL)
+	status, _ := doJSON(t, client, http.MethodPost, srv.URL+"/api/accounts/session/import-upload",
+		map[string]any{"directory": "x"})
 	if status != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", status)
 	}

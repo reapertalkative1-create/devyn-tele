@@ -67,6 +67,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/accounts/session/import", s.withUser(s.handleImportSession))
 	mux.HandleFunc("POST /api/accounts/session/import-dir", s.withUser(s.handleImportSessionDir))
 	mux.HandleFunc("GET /api/accounts/session/import-dir/{jobId}", s.withUser(s.handleImportSessionDirResult))
+	mux.HandleFunc("POST /api/accounts/session/import-upload", s.withUser(s.handleImportSessionUpload))
 	mux.HandleFunc("POST /api/accounts/proxy/check", s.withUser(s.handleCheckAccountProxy))
 	mux.HandleFunc("POST /api/proxies/parse", s.withUser(s.handleParseProxies))
 	mux.HandleFunc("POST /api/proxies/check", s.withUser(s.handleCheckProxies))
@@ -274,4 +275,14 @@ func (s *Server) workerError(w http.ResponseWriter, err error) {
 
 func (s *Server) workerCtx(r *http.Request) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(r.Context(), s.cfg.WorkerTimeout)
+}
+
+// uploadCtx allows a large upload plus archive extraction to finish without the
+// short worker timeout cutting the request.
+func (s *Server) uploadCtx(r *http.Request) (context.Context, context.CancelFunc) {
+	timeout := 10 * time.Minute
+	if s.cfg.WorkerTimeout > timeout {
+		timeout = s.cfg.WorkerTimeout
+	}
+	return context.WithTimeout(r.Context(), timeout)
 }
