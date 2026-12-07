@@ -59,6 +59,22 @@ const workerServer = createServer((req, res) => {
       });
     if (url.pathname === "/sessions/import")
       return send(200, { stage: "ready", sessionId: body.sessionId || "acct-e2e", username: "imported_user", userId: 9 });
+    if (url.pathname === "/sessions/import-files") {
+      if (!String(body.directory || "").trim())
+        return send(400, { code: "bad_request", message: "Đường dẫn thư mục trống" });
+      const stamp = Date.now().toString(36);
+      return send(200, {
+        results: [
+          { sessionId: `acct-dir-${stamp}`, source: `${body.directory}/84900000001.session`,
+            ok: true, authorized: true, username: "dir_user", userId: 10, phone: "84900000001", error: "" },
+          { sessionId: `acct-dead-${stamp}`, source: `${body.directory}/84900000002.session`,
+            ok: false, authorized: false, username: "", userId: 0, phone: "84900000002", error: "Phiên không còn hiệu lực" },
+        ],
+        imported: 1,
+        failed: 1,
+        total: 2,
+      });
+    }
     if (url.pathname === "/auth/logout") return send(200, { ok: true });
     if (url.pathname === "/auth/send-code")
       return send(200, { stage: "code_sent", phone: body.phone, needCode: true, sessionId: "acct-e2e" });

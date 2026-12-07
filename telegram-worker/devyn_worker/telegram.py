@@ -11,13 +11,22 @@ import json
 import logging
 import os
 import re
+import shutil
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
 from .config import Settings
-from .errors import BadRequest, FloodWait, NotConfigured, NotFound, TelegramUnavailable, Unauthorized
+from .errors import (
+    BadRequest,
+    FloodWait,
+    NotConfigured,
+    NotFound,
+    TelegramUnavailable,
+    Unauthorized,
+    WorkerError,
+)
 from .peers import PeerRef, parse_ref
 
 log = logging.getLogger("devyn.worker.telegram")
@@ -198,6 +207,7 @@ class TelegramService(Protocol):
     async def set_config(self, api_id: int, api_hash: str) -> dict[str, Any]: ...
     def sessions(self) -> list[dict[str, Any]]: ...
     async def add_session_string(self, session_string: str, session_id: str = "") -> AuthState: ...
+    async def import_session_files(self, directory: str, limit: int = 500) -> list[dict[str, Any]]: ...
     async def send_code(self, phone: str, session_id: str) -> AuthState: ...
     async def sign_in(self, code: str, session_id: str) -> AuthState: ...
     async def password(self, password: str, session_id: str) -> AuthState: ...
@@ -445,6 +455,78 @@ class TelethonService:
             state = self._state_for(sid, "ready", need_code=False, need_password=False)
             log.info("telegram session imported sid=%s user=%s", sid, state.username or state.user_id)
             return state
+
+    async def import_session_files(self, directory: str, limit: int = 500) -> list[dict[str, Any]]:
+        """Copy every Telethon ``.session`` file found in *directory*."""
+        raw = (directory or "").strip().strip('"')
+        if not raw:
+            raise BadRequest("Đường dẫn thư mục trống")
+        folder = Path(raw).expanduser()
+        if not folder.is_absolute():
+            raise BadRequest("Cần đường dẫn tuyệt đối tới thư mục chứa file .session")
+        if not folder.is_dir():
+            raise BadRequest(f"Không tìm thấy thư mục: {raw}")
+        self._require_config()
+        try:
+            files = sorted(p for p in folder.glob("*.session") if p.is_file())
+        except OSError as exc:
+            raise BadRequest(f"Không đọc được thư mục: {raw}") from exc
+        if not files:
+            raise BadRequest("Thư mục không có file .session nào")
+        cap = max(1, min(int(limit or 500), 1000))
+        results = []
+        for src in files[:cap]:
+            results.append(await self._import_session_file(src))
+        log.info("telegram imported %d/%d session files from %s", sum(r["ok"] for r in results), len(results), raw)
+        return results
+
+    async def _import_session_file(self, src: Path) -> dict[str, Any]:
+        sid = src.stem.strip()
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", sid):
+            sid = f"acct-{int(time.time() * 1000) % 10**10}"
+        entry: dict[str, Any] = {
+            "sessionId": sid,
+            "source": str(src),
+            "ok": False,
+            "authorized": False,
+            "username": "",
+            "userId": 0,
+            "phone": src.stem.strip(),
+            "error": "",
+        }
+        dest = self._settings.session_dir / f"{sid}.session"
+        copied = False
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if dest.resolve() != src.resolve() and not dest.exists():
+                shutil.copy2(src, dest)
+                copied = True
+                for suffix in ("-journal", "-wal", "-shm"):
+                    extra = Path(f"{src}{suffix}")
+                    if extra.is_file():
+                        shutil.copy2(extra, Path(f"{dest}{suffix}"))
+            client = await self._client_for(sid)
+            if not await client.is_user_authorized():
+                raise Unauthorized("Phiên không còn hiệu lực")
+            me = await client.get_me()
+        except Exception as exc:
+            await self._disconnect_session(sid)
+            if copied:
+                dest.unlink(missing_ok=True)
+            translated = exc if isinstance(exc, WorkerError) else None
+            if translated is None:
+                try:
+                    translated = _translate(exc)
+                except Exception:  # pragma: no cover - defensive
+                    translated = exc
+            entry["error"] = getattr(translated, "message", str(translated))[:300]
+            return entry
+        phone = str(getattr(me, "phone", "") or "") or src.stem.strip()
+        username = getattr(me, "username", "") or ""
+        user_id = int(getattr(me, "id", 0) or 0)
+        self._set_phase(sid, authorized=True, phone=phone, username=username, userId=user_id)
+        entry.update(ok=True, authorized=True, username=username, userId=user_id, phone=phone)
+        return entry
 
     async def send_code(self, phone: str, session_id: str) -> AuthState:
         phone = (phone or "").strip()

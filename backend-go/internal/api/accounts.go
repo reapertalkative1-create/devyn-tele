@@ -180,6 +180,97 @@ func (s *Server) handleImportSession(w http.ResponseWriter, r *http.Request, _ s
 	})
 }
 
+// handleImportSessionDir imports every Telethon .session file found in a
+// directory on the worker host. The worker copies each file, verifies the
+// login and returns per-file results; each successful file becomes an account
+// named after its phone/stem, skipping sessions already registered.
+func (s *Server) handleImportSessionDir(w http.ResponseWriter, r *http.Request, _ string) {
+	var payload struct {
+		Directory string `json:"directory"`
+		Limit     int    `json:"limit"`
+	}
+	if err := decodeJSON(r, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "Dữ liệu không hợp lệ")
+		return
+	}
+	directory := strings.TrimSpace(payload.Directory)
+	if directory == "" {
+		writeError(w, http.StatusBadRequest, "missing_directory", "Chưa nhập đường dẫn thư mục")
+		return
+	}
+	if payload.Limit <= 0 || payload.Limit > 1000 {
+		payload.Limit = 1000
+	}
+
+	ctx, cancel := s.workerCtx(r)
+	defer cancel()
+	result, err := s.worker.ImportSessionFiles(ctx, directory, payload.Limit)
+	if err != nil {
+		s.workerError(w, err)
+		return
+	}
+
+	existing, err := s.db.ListAccounts(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "accounts_failed", err.Error())
+		return
+	}
+	bySession := make(map[string]struct{}, len(existing))
+	for _, a := range existing {
+		if a.SessionID != "" {
+			bySession[a.SessionID] = struct{}{}
+		}
+	}
+
+	imported := make([]map[string]any, 0, len(result.Results))
+	failed := make([]map[string]any, 0)
+	for _, item := range result.Results {
+		if !item.OK {
+			failed = append(failed, map[string]any{
+				"sessionId": item.SessionID, "source": item.Source, "error": item.Error,
+			})
+			continue
+		}
+		if _, seen := bySession[item.SessionID]; seen {
+			failed = append(failed, map[string]any{
+				"sessionId": item.SessionID, "source": item.Source, "error": "Phiên đã có trong danh sách",
+			})
+			continue
+		}
+		name := item.Phone
+		if name == "" {
+			name = item.Username
+		}
+		if name == "" {
+			name = item.SessionID
+		}
+		account, err := s.db.CreateAccount(r.Context(), store.Account{
+			Name: name, Phone: item.Phone, Status: "online",
+			SessionID: item.SessionID, Username: item.Username, TGUserID: item.UserID,
+		})
+		if err != nil {
+			failed = append(failed, map[string]any{
+				"sessionId": item.SessionID, "source": item.Source, "error": err.Error(),
+			})
+			continue
+		}
+		bySession[item.SessionID] = struct{}{}
+		imported = append(imported, map[string]any{
+			"accountId": account.ID, "sessionId": item.SessionID,
+			"username": item.Username, "userId": item.UserID, "phone": item.Phone,
+		})
+	}
+	s.db.Log(r.Context(), "info", "account", "Đã nhập session từ thư mục", map[string]any{
+		"directory": directory, "imported": len(imported), "failed": len(failed),
+	})
+	status := http.StatusOK
+	writeJSON(w, status, map[string]any{
+		"imported": imported,
+		"failed":   failed,
+		"total":    len(result.Results),
+	})
+}
+
 // handleLoginStart registers (or reuses) an account and asks the worker to
 // send a login code. The secret phone number is stored, never returned raw
 // except masked.

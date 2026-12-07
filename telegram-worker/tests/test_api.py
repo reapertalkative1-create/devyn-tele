@@ -45,6 +45,16 @@ class FakeService:
             raise BadRequest("Session string quá ngắn, không hợp lệ")
         return AuthState(stage="ready", session_id="sess-2", username="imported", user_id=99)
 
+    async def import_session_files(self, directory: str, limit: int = 500) -> list[dict]:
+        if not directory.strip():
+            raise BadRequest("Đường dẫn thư mục trống")
+        return [
+            {"sessionId": "sess-a", "source": directory + "/sess-a.session", "ok": True,
+             "authorized": True, "username": "alpha", "userId": 1, "phone": "sess-a", "error": ""},
+            {"sessionId": "sess-b", "source": directory + "/sess-b.session", "ok": False,
+             "authorized": False, "username": "", "userId": 0, "phone": "sess-b", "error": "hết hiệu lực"},
+        ]
+
     async def send_code(self, phone: str, session_id: str) -> AuthState:
         return AuthState(stage="code_sent", phone=phone, need_code=True, session_id="sess-1")
 
@@ -205,4 +215,23 @@ async def test_import_session_string(client: TestClient) -> None:
     assert body["username"] == "imported"
 
     bad = await client.post("/sessions/import", json={"sessionString": "short"}, headers=headers)
+    assert bad.status == 400
+
+
+@pytest.mark.asyncio
+async def test_import_session_files(client: TestClient) -> None:
+    headers = {"Authorization": "Bearer secret"}
+    ok = await client.post(
+        "/sessions/import-files",
+        json={"directory": "C:/sessions"},
+        headers=headers,
+    )
+    assert ok.status == 200
+    body = await ok.json()
+    assert body["total"] == 2
+    assert body["imported"] == 1
+    assert body["failed"] == 1
+    assert body["results"][0]["sessionId"] == "sess-a"
+
+    bad = await client.post("/sessions/import-files", json={"directory": "  "}, headers=headers)
     assert bad.status == 400

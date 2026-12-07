@@ -20,7 +20,7 @@ export async function renderAccounts(root) {
     "button",
     { class: "btn-ghost", onclick: () => openImportDialog(refresh) },
     h("span", { html: icon("plus", "size-4") }),
-    "Nhập session (SS)",
+    "Nhập session (.session / SS)",
   );
 
   const proxyBtn = h(
@@ -430,10 +430,15 @@ function paintProxyResult(box, result) {
 }
 
 function openImportDialog(onDone) {
-  const nameInput = h("input", { class: "input", placeholder: "Tên gợi nhớ (tuỳ chọn)" });
+  const dirInput = h("input", {
+    class: "input-mono",
+    placeholder: "C:\\Users\\DEXTER\\Desktop\\160\\160",
+    autocomplete: "off",
+    spellcheck: "false",
+  });
   const sessionArea = h("textarea", {
     class: "input-mono min-h-40 resize-y leading-relaxed",
-    placeholder: "Dán mỗi dòng một session string...\n1BVtsOK4u...\n1BVtsOK5v...",
+    placeholder: "1BVtsOK4u...\n1BVtsOK5v...",
     spellcheck: "false",
     autocomplete: "off",
   });
@@ -446,10 +451,14 @@ function openImportDialog(onDone) {
     h(
       "p",
       { class: "text-[12px] text-mist-400" },
-      "Dán session string (StringSession của Telethon). Mỗi dòng một SS — mỗi SS được thêm thành một tài khoản/phiên riêng, đăng nhập song song.",
+      "Nhập cả thư mục chứa nhiều file .session (Telethon) hoặc dán session string. Mỗi phiên được thêm thành một tài khoản riêng, đăng nhập song song.",
     ),
-    field({ label: "Tên gợi nhớ (tuỳ chọn)", control: nameInput, hint: "Khi nhập nhiều SS, tên sẽ được đánh số tự động." }),
-    field({ label: "Session string", control: sessionArea }),
+    field({
+      label: "Thư mục file .session",
+      control: dirInput,
+      hint: "Đường dẫn tuyệt đối tới thư mục chứa các file .session. Ưu tiên hơn ô session string bên dưới nếu cả hai được nhập.",
+    }),
+    field({ label: "Session string (SS)", control: sessionArea, hint: "Mỗi dòng một SS. Bỏ trống nếu đã nhập thư mục." }),
     errorBox,
     resultBox,
   );
@@ -457,12 +466,12 @@ function openImportDialog(onDone) {
   const submit = h("button", { class: "btn-primary" }, "Nhập session");
 
   const dialog = modal({
-    title: "Nhập session Telegram (SS)",
+    title: "Nhập session Telegram",
     size: "wide",
     body,
     footer: [h("button", { class: "btn-ghost", onclick: () => dialog.close() }, "Đóng"), submit],
   });
-  sessionArea.focus();
+  dirInput.focus();
 
   const fail = (message) => {
     errorBox.textContent = message;
@@ -472,18 +481,18 @@ function openImportDialog(onDone) {
   submit.addEventListener("click", async () => {
     errorBox.classList.add("hidden");
     resultBox.classList.add("hidden");
+    const directory = dirInput.value.trim();
     const lines = sessionArea.value
       .split("\n")
       .map((line) => line.trim())
       .filter(Boolean);
-    if (!lines.length) return fail("Chưa nhập session string");
+    if (!directory && !lines.length) return fail("Chưa nhập thư mục hoặc session string");
     submit.disabled = true;
     submit.replaceChildren(spinner("size-4"), "Đang nhập…");
     try {
-      const result = await api.importSessions({
-        name: nameInput.value.trim(),
-        sessions: lines,
-      });
+      const result = directory
+        ? await api.importSessionDir({ directory })
+        : await api.importSessions({ sessions: lines });
       paintImportResult(resultBox, result);
       resultBox.classList.remove("hidden");
       const okCount = (result.imported || []).length;
@@ -520,7 +529,7 @@ function paintImportResult(box, result) {
             "ul",
             { class: "mt-2 space-y-0.5 font-mono text-accent-300" },
             ...imported.map((item) =>
-              h("li", {}, `✓ ${item.username ? "@" + item.username : "ID " + item.accountId}`),
+              h("li", {}, `✓ ${item.phone || item.username ? (item.phone || "@" + item.username) : "ID " + item.accountId}`),
             ),
           )
         : null,
@@ -528,7 +537,13 @@ function paintImportResult(box, result) {
         ? h(
             "ul",
             { class: "mt-2 space-y-0.5 font-mono text-danger-400" },
-            ...failed.map((item) => h("li", {}, `✗ dòng ${item.index}: ${item.error}`)),
+            ...failed.map((item) =>
+              h(
+                "li",
+                {},
+                `✗ ${item.index ? `dòng ${item.index}` : item.sessionId || item.source || "phiên"}: ${item.error}`,
+              ),
+            ),
           )
         : null,
     ),

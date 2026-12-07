@@ -645,6 +645,86 @@ func TestImportSessionsRejectsEmpty(t *testing.T) {
 	}
 }
 
+func TestImportSessionDirCreatesAccounts(t *testing.T) {
+	var calls int
+	var seenDir string
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		switch r.URL.Path {
+		case "/sessions/import-files":
+			calls++
+			seenDir, _ = body["directory"].(string)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"results": []map[string]any{
+					{"sessionId": "acct-a", "source": "C:/x/84900000001.session", "ok": true,
+						"authorized": true, "username": "alpha", "userId": 11, "phone": "84900000001", "error": ""},
+					{"sessionId": "acct-b", "source": "C:/x/84900000002.session", "ok": false,
+						"authorized": false, "username": "", "userId": 0, "phone": "84900000002",
+						"error": "Phiên không còn hiệu lực"},
+				},
+				"imported": 1, "failed": 1, "total": 2,
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer worker.Close()
+
+	srv, db := newServer(t, worker.URL)
+	client := login(t, srv.URL)
+
+	status, body := doJSON(t, client, http.MethodPost, srv.URL+"/api/accounts/session/import-dir",
+		map[string]any{"directory": "C:/x"})
+	if status != http.StatusOK {
+		t.Fatalf("status = %d body=%v", status, body)
+	}
+	if calls != 1 || seenDir != "C:/x" {
+		t.Fatalf("calls=%d dir=%q", calls, seenDir)
+	}
+	if got := len(body["imported"].([]any)); got != 1 {
+		t.Fatalf("imported = %d, want 1", got)
+	}
+	if got := len(body["failed"].([]any)); got != 1 {
+		t.Fatalf("failed = %d, want 1", got)
+	}
+
+	accounts, err := db.ListAccounts(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(accounts) != 1 {
+		t.Fatalf("accounts = %d, want 1", len(accounts))
+	}
+	if accounts[0].Name != "84900000001" || accounts[0].SessionID != "acct-a" || accounts[0].Status != "online" {
+		t.Fatalf("unexpected account: %+v", accounts[0])
+	}
+
+	// A second import of the same session must not duplicate the account.
+	status, body = doJSON(t, client, http.MethodPost, srv.URL+"/api/accounts/session/import-dir",
+		map[string]any{"directory": "C:/x"})
+	if status != http.StatusOK {
+		t.Fatalf("second status = %d body=%v", status, body)
+	}
+	if got := len(body["imported"].([]any)); got != 0 {
+		t.Fatalf("second imported = %d, want 0", got)
+	}
+	accounts, _ = db.ListAccounts(context.Background())
+	if len(accounts) != 1 {
+		t.Fatalf("accounts after reimport = %d, want 1", len(accounts))
+	}
+}
+
+func TestImportSessionDirRejectsEmptyDirectory(t *testing.T) {
+	srv, _ := newServer(t, "http://127.0.0.1:1")
+	client := login(t, srv.URL)
+	status, _ := doJSON(t, client, http.MethodPost, srv.URL+"/api/accounts/session/import-dir",
+		map[string]any{"directory": "   "})
+	if status != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", status)
+	}
+}
+
 func TestStaticSPAFallback(t *testing.T) {
 	srv, _ := newServer(t, "http://127.0.0.1:1")
 	resp, err := http.Get(srv.URL + "/dashboard")

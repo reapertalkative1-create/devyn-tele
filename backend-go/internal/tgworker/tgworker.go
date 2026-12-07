@@ -95,6 +95,26 @@ type AuthState struct {
 	Error    string `json:"lastError"`
 }
 
+// SessionFileResult reports the outcome of importing one .session file.
+type SessionFileResult struct {
+	SessionID  string `json:"sessionId"`
+	Source     string `json:"source"`
+	OK         bool   `json:"ok"`
+	Authorized bool   `json:"authorized"`
+	Username   string `json:"username"`
+	UserID     int64  `json:"userId"`
+	Phone      string `json:"phone"`
+	Error      string `json:"error"`
+}
+
+// ImportSessionFilesResult aggregates the worker's bulk import response.
+type ImportSessionFilesResult struct {
+	Results  []SessionFileResult `json:"results"`
+	Imported int                 `json:"imported"`
+	Failed   int                 `json:"failed"`
+	Total    int                 `json:"total"`
+}
+
 type ForwardRequest struct {
 	JobID      string   `json:"jobId"`
 	SessionID  string   `json:"sessionId"`
@@ -235,6 +255,13 @@ func (c *Client) AddSession(ctx context.Context, sessionString, sessionID string
 	var s AuthState
 	err := c.do(ctx, http.MethodPost, "/sessions/import", map[string]any{"sessionString": sessionString, "sessionId": sessionID}, &s)
 	return s, err
+}
+
+// ImportSessionFiles copies every .session file in a directory into the worker.
+func (c *Client) ImportSessionFiles(ctx context.Context, directory string, limit int) (ImportSessionFilesResult, error) {
+	var r ImportSessionFilesResult
+	err := c.do(ctx, http.MethodPost, "/sessions/import-files", map[string]any{"directory": directory, "limit": limit}, &r)
+	return r, err
 }
 
 // SignIn submits the login code.

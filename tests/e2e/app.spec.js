@@ -113,9 +113,10 @@ test.describe("Accounts", () => {
 
   test("nhập nhiều session string cùng lúc", async ({ page, isMobile }) => {
     await nav(page, "Tài khoản", isMobile);
-    await page.getByRole("button", { name: "Nhập session (SS)" }).click();
+    await page.getByRole("button", { name: "Nhập session (.session / SS)" }).click();
     const dialog = page.getByRole("dialog");
-    await expect(dialog.getByRole("heading", { name: "Nhập session Telegram (SS)" })).toBeVisible();
+    await expect(dialog.getByRole("heading", { name: "Nhập session Telegram" })).toBeVisible();
+    await expect(dialog.getByText("Tên gợi nhớ (tuỳ chọn)")).toHaveCount(0);
     const area = dialog.locator("textarea");
     await area.fill("X".repeat(64) + "\n" + "Y".repeat(64));
     await dialog.getByRole("button", { name: "Nhập session" }).click();
@@ -126,6 +127,24 @@ test.describe("Accounts", () => {
     // Keep other specs isolated: remove the accounts this test created.
     const { accounts } = await (await page.request.get("/api/accounts")).json();
     for (const account of accounts.filter((a) => a.username === "imported_user")) {
+      await page.request.delete(`/api/accounts/${account.id}`);
+    }
+  });
+
+  test("nhập cả thư mục file .session", async ({ page, isMobile }) => {
+    await nav(page, "Tài khoản", isMobile);
+    await page.getByRole("button", { name: "Nhập session (.session / SS)" }).click();
+    const dialog = page.getByRole("dialog");
+    const dir = dialog.getByPlaceholder("C:\\Users\\DEXTER\\Desktop\\160\\160");
+    await expect(dir).toBeVisible();
+    await dir.fill("C:/sessions-e2e");
+    await dialog.getByRole("button", { name: "Nhập session" }).click();
+    await expect(dialog.getByText(/Thành công 1\/2/)).toBeVisible();
+    await expect(dialog.getByText(/Phiên không còn hiệu lực/)).toBeVisible();
+    await dialog.getByRole("button", { name: "Đóng" }).last().click();
+
+    const { accounts } = await (await page.request.get("/api/accounts")).json();
+    for (const account of accounts.filter((a) => a.username === "dir_user")) {
       await page.request.delete(`/api/accounts/${account.id}`);
     }
   });
