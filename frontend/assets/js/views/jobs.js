@@ -48,6 +48,7 @@ export async function renderJobs(root) {
       const [jobs, accounts] = await Promise.all([api.jobs(60), api.accounts().catch(() => ({ accounts: [] }))]);
       state.jobs = jobs.jobs || [];
       state.activeJob = jobs.activeJob || 0;
+      state.activeJobs = Array.isArray(jobs.activeJobs) ? jobs.activeJobs : state.activeJob ? [state.activeJob] : [];
       state.accounts = accounts.accounts || [];
       paint();
     } catch (error) {
@@ -75,7 +76,7 @@ export async function renderJobs(root) {
           {
             type: "button",
             class: `flex w-full flex-wrap items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition ${
-              state.activeJob === job.id ? "border-accent-600/50 bg-accent-500/5" : "border-ink-800 bg-ink-850/50 hover:border-ink-600"
+              state.activeJobs.includes(job.id) ? "border-accent-600/50 bg-accent-500/5" : "border-ink-800 bg-ink-850/50 hover:border-ink-600"
             }`,
             onclick: () => showDetail(job.id),
           },

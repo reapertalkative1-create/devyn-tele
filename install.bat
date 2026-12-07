@@ -63,6 +63,13 @@ if not exist ".venv\Scripts\python.exe" (
 if errorlevel 1 goto fail
 echo     -^> Python deps OK.
 
+rem cryptg is optional: it moves Telethon's AES from pure Python into C so the
+rem cipher runs on another core instead of competing with the event loop.
+rem Prebuilt wheels cover Windows/macOS/Linux; when they are missing this step
+rem is skipped and Telethon falls back to pyaes.
+".venv\Scripts\python.exe" -m pip install -q --no-cache-dir --only-binary=:all: cryptg >nul 2>&1
+if errorlevel 1 (echo     -^> cryptg khong cai duoc, dung pyaes thuan Python.) else (echo     -^> cryptg OK ^(tang toc ma hoa Telethon^).)
+
 echo.
 echo [3/6] Cai dat npm packages...
 if not exist "node_modules" (

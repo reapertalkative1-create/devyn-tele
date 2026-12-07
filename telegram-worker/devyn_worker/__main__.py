@@ -23,9 +23,19 @@ def main() -> int:
     host, _, port = settings.addr.rpartition(":")
     if not host:
         host, port = "127.0.0.1", settings.addr
-    logging.getLogger("devyn.worker").info(
+    log = logging.getLogger("devyn.worker")
+    log.info(
         "telegram worker on %s:%s (telegram configured=%s)", host, port, settings.configured
     )
+    # Telethon's AES falls back to pure Python unless cryptg is importable. The
+    # C extension releases the GIL, so encryption of every forward runs on its
+    # own core instead of competing with the asyncio loop.
+    try:
+        import cryptg  # noqa: F401
+    except Exception:  # pragma: no cover - optional speed-up
+        log.warning("cryptg khong co; Telethon se dung pyaes (cham hon tren nhieu nhan)")
+    else:
+        log.info("cryptg san sang (ma hoa Telethon chay ngoai GIL)")
     if not settings.configured:
         logging.getLogger("devyn.worker").warning(
             "DEVYN_TG_API_ID / DEVYN_TG_API_HASH chưa cấu hình; các thao tác Telegram sẽ trả 503"

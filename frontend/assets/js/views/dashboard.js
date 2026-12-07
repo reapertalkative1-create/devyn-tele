@@ -58,7 +58,7 @@ export async function renderDashboard(root) {
       const stats = overview.stats || {};
       state.cachedStats = stats;
       state.activeJob = overview.activeJob || 0;
-      paintStats(stats, overview.activeJob);
+      paintStats(stats, overview.activeJob, Array.isArray(overview.activeJobs) ? overview.activeJobs.length : 0);
       paintLogs(overview.logs || []);
       paintWorker(worker?.worker);
     } catch (error) {
@@ -66,13 +66,14 @@ export async function renderDashboard(root) {
     }
   };
 
-  const paintStats = (stats, activeJob) => {
+  const paintStats = (stats, activeJob, running = 0) => {
+    const runningHint = running > 1 ? `${running} tác vụ đang chạy song song` : activeJob ? `#${activeJob} đang chạy` : `${stats.pending ?? 0} đang chờ`;
     statsBox.replaceChildren(
       statTile({ label: "Tài khoản", value: stats.accounts ?? 0, hint: "Đã liên kết Telegram", icon: "accounts" }),
       statTile({
         label: "Tác vụ",
         value: stats.jobs ?? 0,
-        hint: activeJob ? `#${activeJob} đang chạy` : `${stats.pending ?? 0} đang chờ`,
+        hint: runningHint,
         icon: "jobs",
         tone: activeJob ? "text-warn-400" : "text-mist-100",
       }),

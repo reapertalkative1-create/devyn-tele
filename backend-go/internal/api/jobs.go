@@ -20,7 +20,12 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request, _ string
 		writeError(w, http.StatusInternalServerError, "jobs_failed", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"jobs": list, "activeJob": s.runner.Active()})
+	active := s.runner.ActiveJobs()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"jobs":       list,
+		"activeJob":  s.runner.Active(),
+		"activeJobs": active,
+	})
 }
 
 func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request, _ string) {

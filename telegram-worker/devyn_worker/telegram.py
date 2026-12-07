@@ -60,6 +60,24 @@ def _import_concurrency() -> int:
     return max(8, min(64, _cpu_count() * 8))
 
 
+def _forward_concurrency() -> int:
+    """Parallel target deliveries inside one job: cores * 2, capped.
+
+    Forwarding is network bound, but several sockets in flight keep the loop,
+    the TLS layer and the AES cipher busy on more than one core. Defaults to the
+    core count so a machine with more cores finishes a job proportionally
+    faster; ``DEVYN_FORWARD_CONCURRENCY`` overrides it (Telegram flood limits
+    are per account, so keep it modest for big target lists).
+    """
+    try:
+        override = int(os.environ.get("DEVYN_FORWARD_CONCURRENCY", "0") or 0)
+    except ValueError:
+        override = 0
+    if override > 0:
+        return max(1, min(override, 64))
+    return max(2, min(16, _cpu_count() * 2))
+
+
 def _import_failure(src: Path, error: str) -> dict[str, Any]:
     return {
         "sessionId": src.stem,
@@ -191,6 +209,71 @@ def _session_string(dc_id: int, address: str, port: int, key: bytes) -> str:
     ip = ipaddress.ip_address(address).packed
     payload = struct.pack(f">B{len(ip)}sH256s", int(dc_id), ip, int(port or 443), key)
     return "1" + base64.urlsafe_b64encode(payload).decode("ascii")
+
+
+def _installed_session_version() -> int:
+    """Schema version the installed Telethon writes (0 when unavailable)."""
+    try:
+        from telethon.sessions import sqlite as telethon_sqlite
+
+        return int(getattr(telethon_sqlite, "CURRENT_VERSION", 0) or 0)
+    except Exception:  # pragma: no cover - defensive
+        return 0
+
+
+def _session_schema_version(src: Path) -> int:
+    """Return the on-disk Telethon session schema version, or 0 if unreadable."""
+    import sqlite3
+
+    try:
+        con = sqlite3.connect(f"file:{src.as_posix()}?mode=ro", uri=True, timeout=5)
+    except Exception:
+        return 0
+    try:
+        row = con.execute("select version from version").fetchone()
+    except Exception:
+        return 0
+    finally:
+        try:
+            con.close()
+        except Exception:  # pragma: no cover - best effort
+            pass
+    try:
+        return int(row[0]) if row else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def _rewrite_session_file(dest: Path, data: tuple[int, str, int, bytes]) -> bool:
+    """Rewrite a session file in the installed Telethon's schema.
+
+    Session files created by a newer Telethon (schema v8) cannot be opened by
+    an older one (v7 expects five columns), and a session dir may hold files
+    from either. Reading dc/address/port/auth key by column name and writing a
+    fresh file lets the current library open it again.
+    """
+    from telethon.crypto import AuthKey
+    from telethon.sessions import SQLiteSession
+
+    dc_id, address, port, key = data
+    for suffix in ("", "-journal", "-wal", "-shm"):
+        _remove_quietly(Path(f"{dest}{suffix}"), attempts=10)
+    session = None
+    try:
+        session = SQLiteSession(str(dest))
+        session.set_dc(int(dc_id), str(address), int(port or 443))
+        session.auth_key = AuthKey(key)
+        session.save()
+        return True
+    except Exception as exc:  # pragma: no cover - defensive
+        log.warning("cannot rewrite session %s: %s", dest.name, exc)
+        return False
+    finally:
+        if session is not None:
+            try:
+                session.close()
+            except Exception:  # pragma: no cover - best effort
+                pass
 
 
 def _credentials_path(settings: Settings) -> Path:
@@ -434,6 +517,15 @@ class TelethonService:
             await client.disconnect()
         except Exception:  # pragma: no cover - best effort
             pass
+        # disconnect() leaves the SQLiteSession handle open, which keeps the
+        # file locked on Windows and blocks repairing/removing it.
+        session = getattr(client, "session", None)
+        close = getattr(session, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:  # pragma: no cover - best effort
+                pass
 
     async def _disconnect_all(self) -> None:
         for sid in list(self._clients):
@@ -452,6 +544,10 @@ class TelethonService:
             sid = path.stem
             if sid in self._phases:
                 continue
+            # Repair before constructing the client: Telethon opens the file in
+            # its constructor, and a failed open leaves the handle locked, which
+            # would block the rewrite on Windows.
+            self._repair_if_outdated(path)
             try:
                 client = await self._client_for(sid)
                 authorized = await client.is_user_authorized()
@@ -464,6 +560,37 @@ class TelethonService:
             except Exception as exc:  # pragma: no cover - one bad session must not stop startup
                 log.warning("cannot hydrate session %s: %s", sid, exc)
                 await self._disconnect_session(sid)
+
+    def _repair_if_outdated(self, path: Path) -> bool:
+        """Rewrite a session file only when the installed Telethon can't open it.
+
+        Newer builds write a schema (v8 adds ``tmp_auth_key``) that an older
+        Telethon cannot unpack, and unpacking fails outright instead of
+        upgrading. Files at or below the installed version are left alone:
+        Telethon upgrades its own older schemas.
+        """
+        installed = _installed_session_version()
+        if installed <= 0:
+            return False
+        version = _session_schema_version(path)
+        if version <= installed:
+            return False
+        return self._repair_session_file(path)
+
+    def _repair_session_file(self, path: Path) -> bool:
+        """Rebuild a stored session file the installed Telethon can open.
+
+        Older builds wrote schema v8 files with a ``tmp_auth_key`` column that
+        Telethon 1.42 (v7) cannot unpack. The auth key is still readable by
+        column name, so the file is rewritten in the current schema.
+        """
+        data = _read_session_file(path)
+        if data is None:
+            return False
+        if not _rewrite_session_file(path, data):
+            return False
+        log.info("repaired session file %s for the installed Telethon", path.name)
+        return True
 
     # -- sessions --------------------------------------------------------
     def _session_ids(self) -> list[str]:
@@ -1109,37 +1236,54 @@ class TelethonService:
                 job.error = "Không tìm thấy tin nhắn nguồn"
                 return
             budget = _MinuteBudget(job.max_per_minute)
-            for outcome in job.outcomes:
-                if job.status == "canceled":
-                    return
-                try:
-                    target = await self._entity(client, parse_ref(outcome.target))
-                    if job.join and not _is_member(target):
-                        try:
-                            await client(functions_join(target))
-                        except Exception as exc:  # join is best-effort
-                            wait = _is_flood(exc)
-                            if wait:
-                                raise FloodWait(wait) from exc
-                    forwarder = functions_forward(client, source, target, messages, job)
-                    forwarded = await forwarder
-                    outcome.status = "completed"
-                    outcome.forwarded = forwarded
-                    job.done += 1
-                except asyncio.CancelledError:
-                    outcome.status = "canceled"
-                    job.status = "canceled"
-                    raise
-                except Exception as exc:
-                    outcome.status = "failed"
-                    outcome.error = str(exc)[:300]
-                    job.failed += 1
-                    if job.stop_on_error:
-                        job.status = "failed"
+            limit = min(_forward_concurrency(), max(1, len(job.outcomes)))
+            sem = asyncio.Semaphore(limit)
+
+            async def deliver(outcome: TargetOutcome) -> None:
+                async with sem:
+                    if job.status == "canceled" or stop.is_set():
+                        outcome.status = "canceled"
                         return
-                finally:
+                    # Pace before sending so concurrent workers still respect
+                    # the per-minute budget and the inter-target delay.
                     await budget.wait(job.delay_ms)
-            job.status = "failed" if job.failed and not job.done else "completed"
+                    if job.status == "canceled" or stop.is_set():
+                        outcome.status = "canceled"
+                        return
+                    try:
+                        target = await self._entity(client, parse_ref(outcome.target))
+                        if job.join and not _is_member(target):
+                            try:
+                                await client(functions_join(target))
+                            except Exception as exc:  # join is best-effort
+                                wait = _is_flood(exc)
+                                if wait:
+                                    raise FloodWait(wait) from exc
+                        forwarder = functions_forward(client, source, target, messages, job)
+                        forwarded = await forwarder
+                        outcome.status = "completed"
+                        outcome.forwarded = forwarded
+                        job.done += 1
+                    except asyncio.CancelledError:
+                        outcome.status = "canceled"
+                        job.status = "canceled"
+                        raise
+                    except Exception as exc:
+                        outcome.status = "failed"
+                        outcome.error = str(exc)[:300]
+                        job.failed += 1
+                        if job.stop_on_error:
+                            job.status = "failed"
+                            stop.set()
+
+            stop = asyncio.Event()
+            await asyncio.gather(*(deliver(o) for o in job.outcomes))
+            if job.status == "canceled":
+                pass
+            elif stop.is_set() or (job.failed and not job.done):
+                job.status = "failed"
+            else:
+                job.status = "completed"
         except asyncio.CancelledError:
             job.status = "canceled"
             raise
@@ -1162,23 +1306,31 @@ class TelethonService:
 
 
 class _MinuteBudget:
-    """Sliding per-minute limiter plus inter-target delay."""
+    """Sliding per-minute limiter plus inter-target delay.
 
-    __slots__ = ("_limit", "_stamps")
+    Targets are delivered concurrently, so the limiter is guarded by a lock:
+    the reservation is taken before sleeping, otherwise several coroutines wake
+    at once and overshoot the per-minute budget.
+    """
+
+    __slots__ = ("_limit", "_stamps", "_lock")
 
     def __init__(self, per_minute: int) -> None:
         self._limit = max(1, per_minute)
         self._stamps: list[float] = []
+        self._lock = asyncio.Lock()
 
     async def wait(self, delay_ms: int) -> None:
-        now = time.monotonic()
-        self._stamps = [s for s in self._stamps if now - s < 60]
-        pause = max(0.0, delay_ms / 1000)
-        if len(self._stamps) >= self._limit:
-            pause = max(pause, 60 - (now - self._stamps[0]))
+        async with self._lock:
+            now = time.monotonic()
+            self._stamps = [s for s in self._stamps if now - s < 60]
+            pause = max(0.0, delay_ms / 1000)
+            if len(self._stamps) >= self._limit:
+                pause = max(pause, 60 - (now - self._stamps[0]))
+            self._stamps.append(now + pause)
+            resume_at = now + pause
         if pause > 0:
-            await asyncio.sleep(pause)
-        self._stamps.append(time.monotonic())
+            await asyncio.sleep(max(0.0, resume_at - time.monotonic()))
 
 
 def _is_member(entity: Any) -> bool:

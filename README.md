@@ -74,7 +74,7 @@ stop.bat
 | Logs | Nhật ký hệ thống có lọc theo mức |
 | Settings | Chỉnh giới hạn vận hành (nghỉ giây, số tin/phút), xem thông tin môi trường |
 
-Hàng đợi job chạy tuần tự một job tại một thời điểm. Tiến trình được ghi xuống SQLite nên job dở dang do crash sẽ được đưa về `pending` khi khởi động lại (`RecoverStaleJobs`).
+Hàng đợi chạy **song song nhiều tác vụ** (mặc định bằng số nhân CPU, tối đa 8): mỗi tài khoản một tác vụ tại một thời điểm để không vượt giới hạn flood của Telegram, các tài khoản khác nhau chạy cùng lúc. Tiến trình được ghi xuống SQLite nên job dở dang do crash sẽ được đưa về `pending` khi khởi động lại (`RecoverStaleJobs`).
 
 ### Kiểm tra proxy
 
@@ -120,6 +120,11 @@ Bấm **Kiểm tra proxy** ở thanh công cụ Accounts để mở bảng kiể
 | `DEVYN_WORKER_ADDR` | `127.0.0.1:8090` | Địa chỉ lắng nghe của worker |
 | `DEVYN_TG_API_ID` / `DEVYN_TG_API_HASH` | — | Telegram API credentials (có thể nhập trong ứng dụng thay vì `.env`) |
 | `DEVYN_TG_SESSION_DIR` | `data/telegram-sessions` | Nơi lưu session Telethon (mỗi tài khoản một file) |
+| `DEVYN_MAX_JOBS` | số nhân CPU (2–8) | Số tác vụ chạy song song (mỗi tài khoản một tác vụ) |
+| `DEVYN_FORWARD_CONCURRENCY` | số nhân × 2 (2–16) | Số nhóm đích gửi song song trong một tác vụ |
+| `DEVYN_IMPORT_CONCURRENCY` | số nhân × 8 (8–64) | Số session xác thực song song khi nhập hàng loạt |
+
+Ứng dụng dùng hết số nhân CPU: Go đặt `GOMAXPROCS` theo số nhân và chạy nhiều tác vụ song song (mỗi tài khoản một tác vụ, không trùng tài khoản); worker giải nén/quét tệp trong process pool một process mỗi nhân, gửi các nhóm đích song song và dùng `cryptg` để mã hoá AES chạy ngoài GIL (cài tự động nếu có wheel, nếu không sẽ dùng `pyaes` chậm hơn — trạng thái ghi ở log worker).
 
 Biến môi trường thắng giá trị trong `.env`. `.env` được tìm từ thư mục hiện tại lên tối đa 4 cấp; đặt `DEVYN_ENV_FILE` để chỉ định file cụ thể.
 

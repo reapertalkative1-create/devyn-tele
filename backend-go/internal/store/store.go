@@ -423,6 +423,41 @@ func (d *DB) NextPendingJob(ctx context.Context) (Job, error) {
 	return d.GetJob(ctx, id)
 }
 
+// PendingJobs returns up to limit pending jobs in creation order. The runner
+// uses it to start several jobs at once, one per account, so no core idles
+// while a single job waits on Telegram.
+func (d *DB) PendingJobs(ctx context.Context, limit int) ([]Job, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 10
+	}
+	rows, err := d.sql.QueryContext(ctx,
+		`SELECT id FROM jobs WHERE status = ? ORDER BY id LIMIT ?`, JobPending, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := make([]int64, 0, limit)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]Job, 0, len(ids))
+	for _, id := range ids {
+		job, err := d.GetJob(ctx, id)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, job)
+	}
+	return out, nil
+}
+
 func (d *DB) MarkJobRunning(ctx context.Context, id int64, workerJobID string) error {
 	_, err := d.sql.ExecContext(ctx,
 		`UPDATE jobs SET status = ?, worker_job_id = ?, started_at = ? WHERE id = ?`,

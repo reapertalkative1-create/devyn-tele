@@ -4,6 +4,7 @@ export const state = {
   session: null,
   busy: false,
   activeJob: 0,
+  activeJobs: [],
   cachedStats: null,
   cachedLogs: [],
   accounts: [],
@@ -14,6 +15,7 @@ export const state = {
 export function resetState() {
   state.busy = false;
   state.activeJob = 0;
+  state.activeJobs = [];
   state.cachedStats = null;
   state.cachedLogs = [];
   state.accounts = [];

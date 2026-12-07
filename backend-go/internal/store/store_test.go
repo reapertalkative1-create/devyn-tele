@@ -196,3 +196,50 @@ func TestPersistenceAcrossReopen(t *testing.T) {
 	}
 	_ = time.Now()
 }
+
+func TestPendingJobsReturnsOldestFirst(t *testing.T) {
+	db := newDB(t)
+	ctx := context.Background()
+
+	var ids []int64
+	for i := 0; i < 3; i++ {
+		job, err := db.CreateJob(ctx, store.Job{
+			AccountID: int64(i + 1), Source: "@s", Mode: "last", FetchLast: 1,
+			Targets: []store.JobTarget{{Target: "@a"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, job.ID)
+	}
+
+	pending, err := db.PendingJobs(ctx, 2)
+	if err != nil {
+		t.Fatalf("pending: %v", err)
+	}
+	if len(pending) != 2 || pending[0].ID != ids[0] || pending[1].ID != ids[1] {
+		t.Fatalf("pending = %+v, want %v", pending, ids[:2])
+	}
+	if len(pending[0].Targets) != 1 {
+		t.Fatalf("targets not loaded: %+v", pending[0])
+	}
+
+	if err := db.MarkJobRunning(ctx, ids[0], "w0"); err != nil {
+		t.Fatal(err)
+	}
+	pending, err = db.PendingJobs(ctx, 5)
+	if err != nil {
+		t.Fatalf("pending after start: %v", err)
+	}
+	if len(pending) != 2 || pending[0].ID != ids[1] {
+		t.Fatalf("pending after start = %+v", pending)
+	}
+
+	pending, err = db.PendingJobs(ctx, 0)
+	if err != nil {
+		t.Fatalf("default limit: %v", err)
+	}
+	if len(pending) != 2 {
+		t.Fatalf("default limit returned %d, want 2", len(pending))
+	}
+}

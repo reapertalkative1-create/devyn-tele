@@ -195,9 +195,10 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request, _ string
 	}
 	logs, _ := s.db.ListLogs(r.Context(), 8)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"stats":    stats,
-		"logs":     logs,
-		"activeJob": s.runner.Active(),
+		"stats":      stats,
+		"logs":       logs,
+		"activeJob":  s.runner.Active(),
+		"activeJobs": s.runner.ActiveJobs(),
 	})
 }
 
