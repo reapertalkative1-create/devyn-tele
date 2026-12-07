@@ -7,7 +7,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from devyn_worker.api import create_app
 from devyn_worker.config import Settings
-from devyn_worker.errors import BadRequest, FloodWait
+from devyn_worker.errors import BadRequest, FloodWait, NotFound
 from devyn_worker.telegram import AuthState, ForwardJob
 
 
@@ -54,6 +54,26 @@ class FakeService:
             {"sessionId": "sess-b", "source": directory + "/sess-b.session", "ok": False,
              "authorized": False, "username": "", "userId": 0, "phone": "sess-b", "error": "hết hiệu lực"},
         ]
+
+    async def start_import_session_files(self, directory: str, limit: int = 500) -> dict:
+        if not directory.strip():
+            raise BadRequest("Đường dẫn thư mục trống")
+        self.import_job_data = {
+            "jobId": "import-1", "status": "running", "total": 2, "done": 1,
+            "imported": 1, "failed": 0,
+            "results": [
+                {"sessionId": "sess-a", "source": directory + "/sess-a.session", "ok": True,
+                 "authorized": True, "username": "alpha", "userId": 1, "phone": "sess-a",
+                 "sessionString": "1AAA", "error": ""},
+            ],
+            "error": "",
+        }
+        return dict(self.import_job_data)
+
+    def import_job(self, job_id: str) -> dict:
+        if job_id != "import-1":
+            raise NotFound("Không tìm thấy tiến trình nhập session")
+        return dict(getattr(self, "import_job_data", {}))
 
     async def send_code(self, phone: str, session_id: str) -> AuthState:
         return AuthState(stage="code_sent", phone=phone, need_code=True, session_id="sess-1")
@@ -221,17 +241,25 @@ async def test_import_session_string(client: TestClient) -> None:
 @pytest.mark.asyncio
 async def test_import_session_files(client: TestClient) -> None:
     headers = {"Authorization": "Bearer secret"}
-    ok = await client.post(
+    started = await client.post(
         "/sessions/import-files",
         json={"directory": "C:/sessions"},
         headers=headers,
     )
-    assert ok.status == 200
-    body = await ok.json()
+    assert started.status == 200
+    body = await started.json()
+    assert body["jobId"] == "import-1"
+    assert body["status"] == "running"
     assert body["total"] == 2
-    assert body["imported"] == 1
-    assert body["failed"] == 1
-    assert body["results"][0]["sessionId"] == "sess-a"
+
+    polled = await client.get("/sessions/import-files/import-1", headers=headers)
+    assert polled.status == 200
+    job = await polled.json()
+    assert job["done"] == 1
+    assert job["results"][0]["sessionId"] == "sess-a"
+
+    missing = await client.get("/sessions/import-files/nope", headers=headers)
+    assert missing.status == 404
 
     bad = await client.post("/sessions/import-files", json={"directory": "  "}, headers=headers)
     assert bad.status == 400

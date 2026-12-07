@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from pathlib import Path
 
 import pytest
 
 from devyn_worker.config import Settings
-from devyn_worker.errors import BadRequest
+from devyn_worker.errors import BadRequest, NotFound
 from devyn_worker.telegram import (
     TelethonService,
     _is_file_lock,
@@ -140,3 +141,36 @@ async def test_import_session_files_reports_each_failure(tmp_path: Path) -> None
     assert results[0]["ok"] is False
     assert results[0]["sessionId"] == "84900000003"
     assert results[0]["error"]
+
+
+async def test_start_import_session_files_runs_in_background(tmp_path: Path) -> None:
+    service = TelethonService(make_settings(tmp_path))
+    folder = tmp_path / "sessions"
+    folder.mkdir()
+    (folder / "84900000004.session").write_bytes(b"not-a-real-session")
+
+    job = await service.start_import_session_files(str(folder))
+
+    assert job["status"] == "running"
+    assert job["total"] == 1
+    assert job["jobId"].startswith("import-")
+    assert "task" not in job
+
+    for _ in range(200):
+        snapshot = service.import_job(job["jobId"])
+        if snapshot["status"] == "completed":
+            break
+        await asyncio.sleep(0.02)
+
+    assert snapshot["status"] == "completed"
+    assert snapshot["done"] == 1
+    assert snapshot["failed"] == 1
+    assert snapshot["results"][0]["sessionId"] == "84900000004"
+
+
+async def test_start_import_session_files_validates_directory(tmp_path: Path) -> None:
+    service = TelethonService(make_settings(tmp_path))
+    with pytest.raises(BadRequest):
+        await service.start_import_session_files(str(tmp_path / "missing"))
+    with pytest.raises(NotFound):
+        service.import_job("nope")

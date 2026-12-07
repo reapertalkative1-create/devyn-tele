@@ -70,6 +70,8 @@ export const api = {
     request("POST", "/api/accounts/login/password", { accountId, sessionId, password }),
   importSessions: (payload) => request("POST", "/api/accounts/session/import", payload),
   importSessionDir: (payload) => request("POST", "/api/accounts/session/import-dir", payload),
+  importSessionDirStatus: (jobId) =>
+    request("GET", `/api/accounts/session/import-dir/${encodeURIComponent(jobId)}`),
   checkProxy: (payload) => request("POST", "/api/accounts/proxy/check", payload),
   workerConfig: () => request("GET", "/api/worker/config"),
   saveCredentials: (apiId, apiHash) => request("POST", "/api/worker/credentials", { apiId, apiHash }),

@@ -32,6 +32,30 @@ log = logging.getLogger("devyn.worker.telegram")
 
 _FLOOD_WAIT = re.compile(r"(?:FLOOD|FLOOD_PREMIUM_WAIT|SLOWMODE_WAIT).*?(\d+)", re.I)
 
+# Bulk .session import: verifying one file opens a Telegram connection, so run a
+# few in parallel and give each a generous budget while the caller polls.
+_IMPORT_CONCURRENCY = 4
+_IMPORT_FILE_TIMEOUT = 60.0
+
+
+def _import_failure(src: Path, error: str) -> dict[str, Any]:
+    return {
+        "sessionId": src.stem,
+        "source": str(src),
+        "ok": False,
+        "authorized": False,
+        "username": "",
+        "userId": 0,
+        "phone": src.stem,
+        "error": error[:300],
+        "sessionString": "",
+    }
+
+
+def _import_snapshot(job: dict[str, Any]) -> dict[str, Any]:
+    """Return a job snapshot without the background task handle."""
+    return {k: v for k, v in job.items() if k != "task"}
+
 
 def _is_flood(exc: Exception) -> int:
     """Return the flood-wait seconds encoded in a Telethon error, else 0."""
@@ -271,6 +295,8 @@ class TelegramService(Protocol):
     def sessions(self) -> list[dict[str, Any]]: ...
     async def add_session_string(self, session_string: str, session_id: str = "") -> AuthState: ...
     async def import_session_files(self, directory: str, limit: int = 500) -> list[dict[str, Any]]: ...
+    async def start_import_session_files(self, directory: str, limit: int = 500) -> dict[str, Any]: ...
+    def import_job(self, job_id: str) -> dict[str, Any]: ...
     async def send_code(self, phone: str, session_id: str) -> AuthState: ...
     async def sign_in(self, code: str, session_id: str) -> AuthState: ...
     async def password(self, password: str, session_id: str) -> AuthState: ...
@@ -295,6 +321,7 @@ class TelethonService:
         self._phases: dict[str, dict[str, Any]] = {}
         self._auth = AuthState()
         self._jobs: dict[str, ForwardJob] = {}
+        self._import_jobs: dict[str, dict[str, Any]] = {}
         self._lock = asyncio.Lock()
         self._api = _load_api_credentials(settings)
 
@@ -519,8 +546,7 @@ class TelethonService:
             log.info("telegram session imported sid=%s user=%s", sid, state.username or state.user_id)
             return state
 
-    async def import_session_files(self, directory: str, limit: int = 500) -> list[dict[str, Any]]:
-        """Copy every Telethon ``.session`` file found in *directory*."""
+    def _session_files(self, directory: str, limit: int) -> tuple[Path, list[Path]]:
         raw = (directory or "").strip().strip('"')
         if not raw:
             raise BadRequest("Đường dẫn thư mục trống")
@@ -537,26 +563,87 @@ class TelethonService:
         if not files:
             raise BadRequest("Thư mục không có file .session nào")
         cap = max(1, min(int(limit or 500), 1000))
-        results = []
-        for src in files[:cap]:
-            try:
-                results.append(await self._import_session_file(src))
-            except Exception as exc:  # pragma: no cover - one bad file must not stop the batch
-                log.warning("cannot import session file %s: %s", src, exc)
-                results.append(
-                    {
-                        "sessionId": src.stem,
-                        "source": str(src),
-                        "ok": False,
-                        "authorized": False,
-                        "username": "",
-                        "userId": 0,
-                        "phone": src.stem,
-                        "error": _translate(exc).message[:300],
-                    }
-                )
-        log.info("telegram imported %d/%d session files from %s", sum(r["ok"] for r in results), len(results), raw)
+        return folder, files[:cap]
+
+    async def import_session_files(self, directory: str, limit: int = 500) -> list[dict[str, Any]]:
+        """Import every Telethon ``.session`` file found in *directory*."""
+        _, files = self._session_files(directory, limit)
+        results: list[dict[str, Any]] = []
+        for src in files:
+            results.append(await self._import_session_file_safe(src))
+        log.info("telegram imported %d/%d session files", sum(r["ok"] for r in results), len(results))
         return results
+
+    async def start_import_session_files(self, directory: str, limit: int = 500) -> dict[str, Any]:
+        """Start a background bulk import and return its job snapshot.
+
+        Verifying a session opens a Telegram connection, so a folder of many
+        files easily outlives the backend's worker timeout. The work runs in
+        the background and the caller polls the job instead.
+        """
+        folder, files = self._session_files(directory, limit)
+        job_id = f"import-{int(time.time() * 1000) % 10**12}"
+        job: dict[str, Any] = {
+            "jobId": job_id,
+            "directory": str(folder),
+            "status": "running",
+            "total": len(files),
+            "done": 0,
+            "imported": 0,
+            "failed": 0,
+            "results": [],
+            "error": "",
+        }
+        self._import_jobs[job_id] = job
+        job["task"] = asyncio.create_task(self._run_import(folder, files, job))
+        log.info("telegram import job %s started for %d files in %s", job_id, len(files), folder)
+        return _import_snapshot(job)
+
+    def import_job(self, job_id: str) -> dict[str, Any]:
+        job = self._import_jobs.get(job_id)
+        if job is None:
+            raise NotFound("Không tìm thấy tiến trình nhập session")
+        return _import_snapshot(job)
+
+    async def _run_import(self, folder: Path, files: list[Path], job: dict[str, Any]) -> None:
+        sem = asyncio.Semaphore(_IMPORT_CONCURRENCY)
+
+        async def one(src: Path) -> None:
+            async with sem:
+                try:
+                    entry = await asyncio.wait_for(
+                        self._import_session_file(src), timeout=_IMPORT_FILE_TIMEOUT
+                    )
+                except asyncio.TimeoutError:
+                    entry = _import_failure(src, "Quá thời gian chờ Telegram phản hồi")
+                except Exception as exc:  # pragma: no cover - defensive
+                    log.warning("cannot import session file %s: %s", src, exc)
+                    entry = _import_failure(src, _translate(exc).message[:300])
+                job["results"].append(entry)
+                job["done"] += 1
+                job["imported"] += 1 if entry["ok"] else 0
+                job["failed"] += 0 if entry["ok"] else 1
+
+        try:
+            await asyncio.gather(*(one(src) for src in files))
+        except Exception as exc:  # pragma: no cover - defensive
+            job["error"] = str(exc)[:300]
+        finally:
+            job["status"] = "completed"
+            job["results"].sort(key=lambda item: item.get("source", ""))
+            log.info(
+                "telegram import job %s finished %d/%d files from %s",
+                job["jobId"], job["imported"], job["total"], folder,
+            )
+
+    async def _import_session_file_safe(self, src: Path) -> dict[str, Any]:
+        try:
+            return await asyncio.wait_for(self._import_session_file(src), timeout=_IMPORT_FILE_TIMEOUT)
+        except asyncio.TimeoutError:
+            return _import_failure(src, "Quá thời gian chờ Telegram phản hồi")
+        except Exception as exc:
+            log.warning("cannot import session file %s: %s", src, exc)
+            return _import_failure(src, _translate(exc).message[:300])
 
     async def _import_session_file(self, src: Path) -> dict[str, Any]:
         base = src.stem.strip()

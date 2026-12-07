@@ -180,10 +180,9 @@ func (s *Server) handleImportSession(w http.ResponseWriter, r *http.Request, _ s
 	})
 }
 
-// handleImportSessionDir imports every Telethon .session file found in a
-// directory on the worker host. The worker copies each file, verifies the
-// login and returns per-file results; each successful file becomes an account
-// named after its phone/stem, skipping sessions already registered.
+// handleImportSessionDir starts a bulk .session import on the worker. Verifying
+// each file opens a Telegram connection, so the worker runs it in the
+// background; the client polls handleImportSessionDirResult for progress.
 func (s *Server) handleImportSessionDir(w http.ResponseWriter, r *http.Request, _ string) {
 	var payload struct {
 		Directory string `json:"directory"`
@@ -204,7 +203,28 @@ func (s *Server) handleImportSessionDir(w http.ResponseWriter, r *http.Request, 
 
 	ctx, cancel := s.workerCtx(r)
 	defer cancel()
-	result, err := s.worker.ImportSessionFiles(ctx, directory, payload.Limit)
+	job, err := s.worker.ImportSessionFiles(ctx, directory, payload.Limit)
+	if err != nil {
+		s.workerError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"jobId": job.JobID, "status": job.Status, "total": job.Total, "done": 0,
+	})
+}
+
+// handleImportSessionDirResult polls a bulk import job and turns each finished
+// file into an account once the worker reports progress.
+func (s *Server) handleImportSessionDirResult(w http.ResponseWriter, r *http.Request, _ string) {
+	jobID := r.PathValue("jobId")
+	if jobID == "" {
+		writeError(w, http.StatusBadRequest, "missing_job", "Thiếu mã tiến trình")
+		return
+	}
+
+	ctx, cancel := s.workerCtx(r)
+	defer cancel()
+	result, err := s.worker.ImportSessionFilesStatus(ctx, jobID)
 	if err != nil {
 		s.workerError(w, err)
 		return
@@ -233,9 +253,11 @@ func (s *Server) handleImportSessionDir(w http.ResponseWriter, r *http.Request, 
 			continue
 		}
 		if _, seen := bySession[item.SessionID]; seen {
-			failed = append(failed, map[string]any{
-				"sessionId": item.SessionID, "source": item.Source, "error": "Phiên đã có trong danh sách",
-				"sessionString": item.SessionString,
+			// Idempotent: polls repeat the same results, and re-importing a
+			// folder must not report a valid session as a failure.
+			imported = append(imported, map[string]any{
+				"sessionId": item.SessionID, "username": item.Username, "userId": item.UserID,
+				"phone": item.Phone, "sessionString": item.SessionString, "existing": true,
 			})
 			continue
 		}
@@ -265,13 +287,15 @@ func (s *Server) handleImportSessionDir(w http.ResponseWriter, r *http.Request, 
 		})
 	}
 	s.db.Log(r.Context(), "info", "account", "Đã nhập session từ thư mục", map[string]any{
-		"directory": directory, "imported": len(imported), "failed": len(failed),
+		"job": jobID, "imported": len(imported), "failed": len(failed),
 	})
-	status := http.StatusOK
-	writeJSON(w, status, map[string]any{
+	writeJSON(w, http.StatusOK, map[string]any{
+		"jobId":    jobID,
+		"status":   result.Status,
+		"done":     result.Done,
+		"total":    result.Total,
 		"imported": imported,
 		"failed":   failed,
-		"total":    len(result.Results),
 	})
 }
 

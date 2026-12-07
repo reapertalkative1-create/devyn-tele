@@ -19,6 +19,7 @@ const WORKER_TOKEN = "e2e-worker-token";
 
 // --- Fake Telegram worker ------------------------------------------------
 const jobs = new Map();
+const importJobs = new Map();
 const workerServer = createServer((req, res) => {
   const send = (status, body) => {
     res.writeHead(status, { "Content-Type": "application/json" });
@@ -28,7 +29,14 @@ const workerServer = createServer((req, res) => {
   req.on("data", (c) => chunks.push(c));
   req.on("end", () => {
     const raw = Buffer.concat(chunks).toString("utf8");
-    const body = raw ? JSON.parse(raw) : {};
+    let body = {};
+    if (raw) {
+      try {
+        body = JSON.parse(raw);
+      } catch (err) {
+        return send(400, { code: "bad_json", message: err.message });
+      }
+    }
     const url = new URL(req.url, "http://localhost");
 
     if (req.headers.authorization !== `Bearer ${WORKER_TOKEN}` && url.pathname !== "/health") {
@@ -59,24 +67,45 @@ const workerServer = createServer((req, res) => {
       });
     if (url.pathname === "/sessions/import")
       return send(200, { stage: "ready", sessionId: body.sessionId || "acct-e2e", username: "imported_user", userId: 9 });
-    if (url.pathname === "/sessions/import-files") {
+    if (url.pathname === "/sessions/import-files" && req.method === "POST") {
       if (!String(body.directory || "").trim())
         return send(400, { code: "bad_request", message: "Đường dẫn thư mục trống" });
       const stamp = Date.now().toString(36);
-      const ss = `1${"A".repeat(350)}`;
-      return send(200, {
-        results: [
-          { sessionId: `acct-dir-${stamp}`, source: `${body.directory}/84900000001.session`,
+      const jobId = `import-${stamp}`;
+      importJobs.set(jobId, {
+        jobId,
+        status: "running",
+        total: 2,
+        done: 0,
+        imported: 0,
+        failed: 0,
+        results: [],
+        error: "",
+        polls: 0,
+      });
+      return send(200, { jobId, status: "running", total: 2, done: 0 });
+    }
+    const importPoll = url.pathname.match(/^\/sessions\/import-files\/([^/]+)$/);
+    if (importPoll && req.method === "GET") {
+      const polledId = importPoll[1];
+      const job = importJobs.get(polledId);
+      if (!job) return send(404, { code: "not_found", message: "Không tìm thấy tiến trình nhập session" });
+      job.polls += 1;
+      if (job.polls >= 1) {
+        job.status = "completed";
+        job.done = 2;
+        job.imported = 1;
+        job.failed = 1;
+        job.results = [
+          { sessionId: `acct-dir-${polledId}`, source: `${polledId}/84900000001.session`,
             ok: true, authorized: true, username: "dir_user", userId: 10, phone: "84900000001",
-            sessionString: ss, error: "" },
-          { sessionId: `acct-dead-${stamp}`, source: `${body.directory}/84900000002.session`,
+            sessionString: `1${"A".repeat(350)}`, error: "" },
+          { sessionId: `acct-dead-${polledId}`, source: `${polledId}/84900000002.session`,
             ok: false, authorized: false, username: "", userId: 0, phone: "84900000002",
             sessionString: `1${"B".repeat(350)}`, error: "Phiên không còn hiệu lực" },
-        ],
-        imported: 1,
-        failed: 1,
-        total: 2,
-      });
+        ];
+      }
+      return send(200, job);
     }
     if (url.pathname === "/auth/logout") return send(200, { ok: true });
     if (url.pathname === "/auth/send-code")

@@ -646,24 +646,50 @@ func TestImportSessionsRejectsEmpty(t *testing.T) {
 }
 
 func TestImportSessionDirCreatesAccounts(t *testing.T) {
-	var calls int
+	var calls, polls int
 	var seenDir string
+	pending := true
 	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		switch r.URL.Path {
-		case "/sessions/import-files":
+		switch {
+		case r.URL.Path == "/sessions/import-files":
 			calls++
 			seenDir, _ = body["directory"].(string)
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"results": []map[string]any{
-					{"sessionId": "acct-a", "source": "C:/x/84900000001.session", "ok": true,
-						"authorized": true, "username": "alpha", "userId": 11, "phone": "84900000001", "error": ""},
-					{"sessionId": "acct-b", "source": "C:/x/84900000002.session", "ok": false,
+				"jobId": "import-1", "status": "running", "total": 2, "done": 0,
+			})
+		case r.URL.Path == "/sessions/import-files/import-1":
+			polls++
+			status, done := "running", 0
+			if !pending {
+				status, done = "completed", 2
+			}
+			results := []map[string]any{}
+			if pending {
+				results = append(results, map[string]any{
+					"sessionId": "acct-a", "source": "C:/x/84900000001.session", "ok": true,
+					"authorized": true, "username": "alpha", "userId": 11, "phone": "84900000001",
+					"sessionString": "1AAA", "error": "",
+				})
+				pending = false
+			} else {
+				results = append(results,
+					map[string]any{
+						"sessionId": "acct-a", "source": "C:/x/84900000001.session", "ok": true,
+						"authorized": true, "username": "alpha", "userId": 11, "phone": "84900000001",
+						"sessionString": "1AAA", "error": "",
+					},
+					map[string]any{
+						"sessionId": "acct-b", "source": "C:/x/84900000002.session", "ok": false,
 						"authorized": false, "username": "", "userId": 0, "phone": "84900000002",
-						"error": "Phiên không còn hiệu lực"},
-				},
-				"imported": 1, "failed": 1, "total": 2,
+						"sessionString": "1BBB", "error": "Phiên không còn hiệu lực",
+					},
+				)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jobId": "import-1", "status": status, "done": done, "total": 2,
+				"imported": len(results), "failed": 0, "results": results,
 			})
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -682,11 +708,36 @@ func TestImportSessionDirCreatesAccounts(t *testing.T) {
 	if calls != 1 || seenDir != "C:/x" {
 		t.Fatalf("calls=%d dir=%q", calls, seenDir)
 	}
+	if body["jobId"] != "import-1" {
+		t.Fatalf("jobId = %v", body["jobId"])
+	}
+
+	status, body = doJSON(t, client, http.MethodGet, srv.URL+"/api/accounts/session/import-dir/import-1", nil)
+	if status != http.StatusOK {
+		t.Fatalf("poll status = %d body=%v", status, body)
+	}
+	if body["status"] != "running" {
+		t.Fatalf("first poll status = %v", body["status"])
+	}
+	if got := len(body["imported"].([]any)); got != 1 {
+		t.Fatalf("first poll imported = %d, want 1", got)
+	}
+
+	status, body = doJSON(t, client, http.MethodGet, srv.URL+"/api/accounts/session/import-dir/import-1", nil)
+	if status != http.StatusOK {
+		t.Fatalf("second poll status = %d body=%v", status, body)
+	}
+	if body["status"] != "completed" {
+		t.Fatalf("second poll status = %v", body["status"])
+	}
 	if got := len(body["imported"].([]any)); got != 1 {
 		t.Fatalf("imported = %d, want 1", got)
 	}
 	if got := len(body["failed"].([]any)); got != 1 {
 		t.Fatalf("failed = %d, want 1", got)
+	}
+	if polls != 2 {
+		t.Fatalf("polls = %d, want 2", polls)
 	}
 
 	accounts, err := db.ListAccounts(context.Background())
@@ -700,18 +751,22 @@ func TestImportSessionDirCreatesAccounts(t *testing.T) {
 		t.Fatalf("unexpected account: %+v", accounts[0])
 	}
 
-	// A second import of the same session must not duplicate the account.
-	status, body = doJSON(t, client, http.MethodPost, srv.URL+"/api/accounts/session/import-dir",
-		map[string]any{"directory": "C:/x"})
+	// Polling again must not duplicate the account, and a session already in
+	// the list still counts as imported so the summary is not misleading.
+	status, body = doJSON(t, client, http.MethodGet, srv.URL+"/api/accounts/session/import-dir/import-1", nil)
 	if status != http.StatusOK {
-		t.Fatalf("second status = %d body=%v", status, body)
+		t.Fatalf("third poll status = %d body=%v", status, body)
 	}
-	if got := len(body["imported"].([]any)); got != 0 {
-		t.Fatalf("second imported = %d, want 0", got)
+	imported := body["imported"].([]any)
+	if len(imported) != 1 {
+		t.Fatalf("third poll imported = %d, want 1", len(imported))
+	}
+	if existing, _ := imported[0].(map[string]any)["existing"].(bool); !existing {
+		t.Fatalf("re-polled entry not flagged existing: %v", imported[0])
 	}
 	accounts, _ = db.ListAccounts(context.Background())
 	if len(accounts) != 1 {
-		t.Fatalf("accounts after reimport = %d, want 1", len(accounts))
+		t.Fatalf("accounts after repoll = %d, want 1", len(accounts))
 	}
 }
 

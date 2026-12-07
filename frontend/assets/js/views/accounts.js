@@ -443,6 +443,7 @@ function openImportDialog(onDone) {
     autocomplete: "off",
   });
   const errorBox = h("p", { class: "hidden text-[11px] text-danger-400" });
+  const progress = h("p", { class: "hidden text-[11px] text-mist-400" });
   const resultBox = h("div", { class: "hidden" });
 
   const body = h(
@@ -460,6 +461,7 @@ function openImportDialog(onDone) {
     }),
     field({ label: "Session string (SS)", control: sessionArea, hint: "Mỗi dòng một SS. Bỏ trống nếu đã nhập thư mục." }),
     errorBox,
+    progress,
     resultBox,
   );
 
@@ -490,9 +492,14 @@ function openImportDialog(onDone) {
     submit.disabled = true;
     submit.replaceChildren(spinner("size-4"), "Đang nhập…");
     try {
-      const result = directory
-        ? await api.importSessionDir({ directory })
-        : await api.importSessions({ sessions: lines });
+      if (directory) {
+        progress.classList.remove("hidden");
+        progress.textContent = "Đang bắt đầu…";
+        await runDirImport(directory, { resultBox, fail, progress });
+        onDone?.();
+        return;
+      }
+      const result = await api.importSessions({ sessions: lines });
       paintImportResult(resultBox, result);
       resultBox.classList.remove("hidden");
       const okCount = (result.imported || []).length;
@@ -506,10 +513,35 @@ function openImportDialog(onDone) {
     } catch (error) {
       fail(error.message);
     } finally {
+      progress.classList.add("hidden");
       submit.disabled = false;
       submit.replaceChildren("Nhập session");
     }
   });
+
+  async function runDirImport(directory, { resultBox, fail, progress }) {
+    const started = await api.importSessionDir({ directory });
+    const jobId = started.jobId;
+    if (!jobId) throw new Error("Worker không trả về mã tiến trình");
+    let rounds = 0;
+    for (;;) {
+      const state = await api.importSessionDirStatus(jobId);
+      const done = state.done || 0;
+      const total = state.total || 0;
+      progress.textContent = `Đang kiểm tra phiên ${done}/${total}…`;
+      if (state.status !== "running") {
+        paintImportResult(resultBox, state);
+        resultBox.classList.remove("hidden");
+        const okCount = (state.imported || []).length;
+        if (okCount) toast(`Đã thêm ${okCount} tài khoản`, "success");
+        if (!okCount) fail((state.failed?.[0]?.error) || "Không nhập được session nào");
+        return state;
+      }
+      rounds += 1;
+      if (rounds > 1200) throw new Error("Tiến trình nhập quá lâu, thử lại sau");
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
 }
 
 function paintImportResult(box, result) {

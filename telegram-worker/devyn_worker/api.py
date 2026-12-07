@@ -109,18 +109,14 @@ def create_app(settings: Settings, service: TelegramService) -> web.Application:
 
     async def import_session_files(request: web.Request) -> web.Response:
         data = await _body(request)
-        results = await service.import_session_files(
+        job = await service.start_import_session_files(
             str(data.get("directory", "")),
             _int(data, "limit", 500) or 500,
         )
-        return _json(
-            {
-                "results": results,
-                "imported": sum(1 for r in results if r.get("ok")),
-                "failed": sum(1 for r in results if not r.get("ok")),
-                "total": len(results),
-            }
-        )
+        return _json(job)
+
+    async def import_session_files_status(request: web.Request) -> web.Response:
+        return _json(service.import_job(request.match_info["jobId"]))
 
     async def send_code(request: web.Request) -> web.Response:
         data = await _body(request)
@@ -185,6 +181,7 @@ def create_app(settings: Settings, service: TelegramService) -> web.Application:
     app.router.add_get("/sessions", sessions)
     app.router.add_post("/sessions/import", add_session)
     app.router.add_post("/sessions/import-files", import_session_files)
+    app.router.add_get("/sessions/import-files/{jobId}", import_session_files_status)
     app.router.add_post("/auth/send-code", send_code)
     app.router.add_post("/auth/sign-in", sign_in)
     app.router.add_post("/auth/password", password)

@@ -110,10 +110,14 @@ type SessionFileResult struct {
 
 // ImportSessionFilesResult aggregates the worker's bulk import response.
 type ImportSessionFilesResult struct {
-	Results  []SessionFileResult `json:"results"`
+	JobID    string              `json:"jobId"`
+	Status   string              `json:"status"`
+	Total    int                 `json:"total"`
+	Done     int                 `json:"done"`
 	Imported int                 `json:"imported"`
 	Failed   int                 `json:"failed"`
-	Total    int                 `json:"total"`
+	Error    string              `json:"error"`
+	Results  []SessionFileResult `json:"results"`
 }
 
 type ForwardRequest struct {
@@ -258,10 +262,18 @@ func (c *Client) AddSession(ctx context.Context, sessionString, sessionID string
 	return s, err
 }
 
-// ImportSessionFiles copies every .session file in a directory into the worker.
+// ImportSessionFiles starts a background bulk import on the worker and returns
+// the job snapshot to poll (verifying many sessions outlives one request).
 func (c *Client) ImportSessionFiles(ctx context.Context, directory string, limit int) (ImportSessionFilesResult, error) {
 	var r ImportSessionFilesResult
 	err := c.do(ctx, http.MethodPost, "/sessions/import-files", map[string]any{"directory": directory, "limit": limit}, &r)
+	return r, err
+}
+
+// ImportSessionFilesStatus polls a bulk import job started by ImportSessionFiles.
+func (c *Client) ImportSessionFilesStatus(ctx context.Context, jobID string) (ImportSessionFilesResult, error) {
+	var r ImportSessionFilesResult
+	err := c.do(ctx, http.MethodGet, "/sessions/import-files/"+jobID, nil, &r)
 	return r, err
 }
 
