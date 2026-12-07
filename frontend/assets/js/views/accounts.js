@@ -431,7 +431,7 @@ function paintProxyResult(box, result) {
 
 function openImportDialog(onDone) {
   const dirInput = h("input", {
-    class: "input-mono",
+    class: "min-w-0 flex-1 bg-transparent font-mono text-[12px] text-mist-100 placeholder:text-ink-500 outline-none",
     placeholder: "C:\\Users\\DEXTER\\Desktop\\160\\160",
     autocomplete: "off",
     spellcheck: "false",
@@ -442,13 +442,23 @@ function openImportDialog(onDone) {
     accept: ".txt,.text,.csv,.list,.session,.zip,.7z,.rar,.tar,.gz,.tgz,.bz2,.tbz,.tbz2,.xz,.txz,.zst,.tzst,.zstd,.lzma,.br",
     multiple: "true",
   });
-  const fileLabel = h(
-    "label",
-    { class: "input-mono flex cursor-pointer items-center justify-between gap-2 text-mist-400" },
-    h("span", { class: "truncate" }, "Chọn file .txt SS hoặc file nén (.zip, .7z, .rar, .tar.gz, …)"),
-    h("span", { class: "chip shrink-0 border-ink-600 text-[11px] text-mist-300" }, "Chọn tệp"),
+  const pickBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "chip shrink-0 border-ink-600 text-[11px] text-mist-300 transition hover:border-accent-600/60 hover:text-mist-100",
+    },
+    "Chọn tệp",
   );
-  fileLabel.prepend(fileInput);
+  // Both ways of supplying sessions live in one control: type a folder/file
+  // path, or pick files to upload (an archive is extracted server-side).
+  const sourceBox = h(
+    "div",
+    { class: "input-group" },
+    dirInput,
+    pickBtn,
+    fileInput,
+  );
   const fileHint = h("p", { class: "hidden text-[11px] text-accent-300" });
   const sessionArea = h("textarea", {
     class: "input-mono min-h-40 resize-y leading-relaxed",
@@ -470,13 +480,8 @@ function openImportDialog(onDone) {
     ),
     field({
       label: "Thư mục hoặc tệp (.session / .txt / tệp nén)",
-      control: dirInput,
-      hint: "Đường dẫn tuyệt đối tới thư mục, một file .session, file .txt hoặc tệp nén. Ưu tiên hơn các ô bên dưới.",
-    }),
-    field({
-      label: "Hoặc chọn tệp để tải lên",
-      control: fileLabel,
-      hint: "Chọn một hoặc nhiều tệp .txt / .session / tệp nén từ máy. Tệp sẽ được tải lên máy chủ và giải nén tự động.",
+      control: sourceBox,
+      hint: "Nhập đường dẫn tuyệt đối tới thư mục / một tệp, hoặc bấm Chọn tệp để tải lên (chọn được nhiều tệp).",
     }),
     fileHint,
     field({ label: "Session string (SS)", control: sessionArea, hint: "Mỗi dòng một SS. Bỏ trống nếu đã nhập đường dẫn hoặc chọn tệp." }),
@@ -485,12 +490,25 @@ function openImportDialog(onDone) {
     resultBox,
   );
 
-  fileInput.addEventListener("change", () => {
+  const paintPicked = () => {
     const names = [...fileInput.files].map((f) => f.name);
     fileHint.classList.toggle("hidden", !names.length);
     fileHint.textContent = names.length
       ? `Đã chọn ${names.length} tệp: ${names.slice(0, 3).join(", ")}${names.length > 3 ? "…" : ""}`
       : "";
+  };
+
+  pickBtn.addEventListener("click", () => fileInput.click());
+  dirInput.addEventListener("input", () => {
+    // Typing a path and picking files are alternatives; keep one source active.
+    if (dirInput.value.trim() && fileInput.files.length) {
+      fileInput.value = "";
+      paintPicked();
+    }
+  });
+  fileInput.addEventListener("change", () => {
+    if (fileInput.files.length) dirInput.value = "";
+    paintPicked();
   });
 
   const submit = h("button", { class: "btn-primary" }, "Nhập session");

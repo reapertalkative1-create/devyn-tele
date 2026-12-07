@@ -174,6 +174,39 @@ test.describe("Accounts", () => {
     }
   });
 
+  test("đường dẫn và chọn tệp nằm chung một ô", async ({ page, isMobile }) => {
+    await nav(page, "Tài khoản", isMobile);
+    await page.getByRole("button", { name: "Nhập session (.session / SS)" }).click();
+    const dialog = page.getByRole("dialog");
+
+    const label = dialog.getByText("Thư mục hoặc tệp (.session / .txt / tệp nén)");
+    await expect(label).toHaveCount(1);
+    await expect(dialog.getByText("Hoặc chọn tệp để tải lên")).toHaveCount(0);
+
+    const dir = dialog.getByPlaceholder("C:\\Users\\DEXTER\\Desktop\\160\\160");
+    const picker = dialog.locator('input[type="file"]');
+    await picker.setInputFiles({
+      name: "bundle.7z",
+      mimeType: "application/x-7z-compressed",
+      buffer: Buffer.from("7z-payload"),
+    });
+    await expect(dialog.getByText(/Đã chọn 1 tệp: bundle.7z/)).toBeVisible();
+
+    // Typing a path replaces the picked files, so only one source is sent.
+    await dir.fill("C:/sessions-e2e");
+    await expect(dialog.getByText(/Đã chọn 1 tệp/)).toHaveCount(0);
+    await expect(picker).toHaveJSProperty("files.length", 0);
+
+    // Picking files again clears the typed path.
+    await picker.setInputFiles({
+      name: "bundle.zip",
+      mimeType: "application/zip",
+      buffer: Buffer.from("zip-payload"),
+    });
+    await expect(dir).toHaveValue("");
+    await dialog.getByRole("button", { name: "Đóng" }).last().click();
+  });
+
   test("kiểm tra proxy báo lỗi khi địa chỉ sai", async ({ page, isMobile }) => {
     const dialog = await openProxyPanel(page, isMobile);
     await dialog.getByRole("textbox").first().fill("ftp://x:21");
